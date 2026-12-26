@@ -1290,21 +1290,42 @@ void poly_ui_draw(void *bmp, void *ctrl)
             fw_fillrect(bmp, 14, ty, 15, ty, 1);
         }
         ui_text_fit_center(bmp, 1, 19, 2, "LEV");
-        /* Center column: framed badge w/ highlighted engine icon + short tag + < TAB > + 4 dots */
+        /* Center column: table-driven large per-tab hero art (32x29 px) + < TAB > + 4 dots */
         {
-            uint8_t sel_eng = g_ptab[g_picker_tab].e[g_picker_row];
-            const void *sic = eng_icon(sel_eng);
-            fw_framerect(bmp, 25, 27, 54, 49, 1);
-            if (sic) fw_blit(bmp, sic, 34, 39, 0);
-            ui_text_fit_center(bmp, 26, 53, 29, g_eng_short[sel_eng]);
+            static const uint8_t art_ops[] = {
+                /* tab 0: MIDI — DIN-5 jack (r=11 rounded octagon + keyway + 5 pins) */
+                0x80|35,49,43,49, 0x80|44,48,49,43, 0x80|50,42,50,34, 0x80|49,33,44,28,
+                0x80|43,27,35,27, 0x80|34,28,29,33, 0x80|28,34,28,42, 0x80|29,43,34,48,
+                37,46,41,48, 31,36,32,37, 34,31,35,32, 38,29,39,30, 42,31,43,32, 45,36,46,37,
+                /* tab 1: SYNT — dual bold sawtooth + dashed axis */
+                0x80|24,28,38,49, 0x80|24,29,37,49, 0x80|38,49,38,28,
+                0x80|39,28,53,49, 0x80|39,29,52,49, 0x80|53,49,53,28,
+                24,38,26,38, 30,38,32,38, 44,38,46,38, 50,38,54,38,
+                /* tab 2: MNM — digital stepped wave + 2x2 FM operator matrix */
+                26,45,33,50, 0x40|26,39,33,44, 0x40|34,42,41,47, 42,45,49,50, 49,39,53,44,
+                26,26,36,35, 0x40|42,26,52,35, 37,30,41,31, 46,29,48,32,
+                0x80|31,36,31,39, 0x80|47,36,47,39,
+                /* tab 3: PERC — decaying drum transient waveform */
+                24,38,54,38, 25,26,26,50, 28,28,29,48, 31,25,32,51, 34,30,35,46,
+                37,32,38,44, 40,33,41,43, 43,35,44,41, 46,36,47,40, 49,37,50,39, 52,37,53,39
+            };
+            static const uint8_t art_off[5] = { 0, 14, 24, 35, 46 };
+            int s = (int)art_off[g_picker_tab], e = (int)art_off[g_picker_tab + 1];
+            for (i = s; i < e; i++) {
+                const uint8_t *p = &art_ops[i * 4];
+                int op = p[0] >> 6, x0 = p[0] & 63, y0 = p[1], x1 = p[2], y1 = p[3];
+                if (op == 0)      fw_fillrect(bmp, x0, y0, x1, y1, 1);
+                else if (op == 1) fw_framerect(bmp, x0, y0, x1, y1, 1);
+                else              ui_line(bmp, x0, y0, x1, y1);
+            }
         }
-        ui_text_fit_center(bmp, 22, 57, 16, g_ptab_names[g_picker_tab]);
-        fw_textf(bmp, fw_font5, 23, 16, 6, "<");
-        fw_textf(bmp, fw_font5, 53, 16, 6, ">");
+        ui_text_fit_center(bmp, 22, 57, 14, g_ptab_names[g_picker_tab]);
+        fw_textf(bmp, fw_font5, 23, 14, 6, "<");
+        fw_textf(bmp, fw_font5, 53, 14, 6, ">");
         for (i = 0; i < 4; i++) {
             int x = 28 + i * 7;
-            if (i == (int)g_picker_tab) fw_fillrect(bmp, x, 7, x + 3, 10, 1);
-            else                        fw_fillrect(bmp, x + 1, 8, x + 2, 9, 1);
+            if (i == (int)g_picker_tab) fw_fillrect(bmp, x, 6, x + 3, 9, 1);
+            else                        fw_fillrect(bmp, x + 1, 7, x + 2, 8, 1);
         }
         /* Right column: open 6-row icon + label list; draw FIRST then invert selected/current ONCE! */
         for (i = 0; i < 6 && (start + i) < (int)tn; i++) {

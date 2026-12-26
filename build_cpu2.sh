@@ -48,6 +48,7 @@ OS_SRCS=(
   cpu2/kernel.c              # [-3,200] scheduler/control
   cpu2/fx_chain.c            # [ -952] FX routing/dispatch
   cpu2/poly_arp.c            # [-1,222] per-note arp logic
+  cpu2/extra_synths.c        # [-5,970] extra synths (keeps update.syx < 2 MiB)
   third_party/tonefx/ring.c  # [ -156] FX waveshaper
   third_party/tonefx/eq.c    # [ -266] FX EQ
   third_party/tonefx/crush.c # [ -118] FX crusher
@@ -71,7 +72,7 @@ m68k-linux-gnu-gcc "${CFLAGS[@]}" -Os -c cpu2/native_fx.c -o build/cpu2_native_f
 OBJS+=(build/cpu2_native_fx.o)
 
 # Permanent non-overlapping SDRAM banks for all 7 concurrent Digitone pedals (64 MiB out of 127 MiB):
-m68k-linux-gnu-gcc "${CFLAGS[@]}" -DPD_BULK=0x40100000u -c third_party/digihalo/dsp.c  -o build/third_party_digihalo_dsp.o
+m68k-linux-gnu-gcc "${CFLAGS[@]}" -Os -DPD_BULK=0x40100000u -c third_party/digihalo/dsp.c  -o build/third_party_digihalo_dsp.o
 # Rack pedal DSPs below are FX (only hot when loaded in a slot) -> -Os size reclaim [-16,070 raw].
 m68k-linux-gnu-gcc "${CFLAGS[@]}" -Os -DDH_BULK=0x40400000u -c third_party/digiprism/dsp.c -o build/third_party_digiprism_dsp.o  # [-12,426]
 m68k-linux-gnu-gcc "${CFLAGS[@]}" -Os -DDH_BULK=0x40400000u -c cpu2/wrap_prism.c           -o build/cpu2_wrap_prism.o             # [   -24]

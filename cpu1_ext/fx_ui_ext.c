@@ -27,6 +27,7 @@
 #define KEY_FUNC    1
 #define KEY_TRK     2
 #define KEY_SONG    5   /* Digitone ... / SONG button (MIDI+SONG = Track Rename) */
+#define KEY_GLOBAL  6   /* Digitone SAVE PROJ / gear button (MIDI+SAVE PROJ = 16-Track Mixer) */
 #define KEY_SAMPLE  7   /* Digitone VOICE button (MIDI+VOICE = MASHUP entry) */
 #define KEY_TEMPO   8
 #define KEY_YES     12
@@ -40,6 +41,7 @@
 #define KEY_TRIG1   24
 #define KEY_PUSH_A  40
 #define KEY_PUSH_H  47
+#define KEY_T1      49
 #define KEY_SYN2    53
 #define KEY_ARP     54
 
@@ -102,6 +104,7 @@ extern void mg_toggle_mute(uint8_t trk);
 extern int32_t mg_last_pg_page(void);
 extern const char *poly_trk_tag3(uint8_t trk);
 extern void rack_leds_mashup(uint8_t on, uint16_t held); /* mute_groups.c purple trig-key renderer */
+extern void rack_leds_midi_retrig(uint8_t on, uint8_t held); /* mute_groups.c purple T1-T4 renderer */
 
 struct arp_ui_trk {
     uint8_t  mode, rate, oct, len, gate, hold;
@@ -269,7 +272,10 @@ static const struct pedal_desc g_fx_desc[FX_COUNT] = {
 static uint8_t g_inited;
 static uint8_t g_view, g_sel_slot;
 static uint16_t g_mash_held; /* releases still belong to us after exiting the mode */
-static uint8_t  g_sample_swallow; /* VOICE key-up belongs to us after MIDI+VOICE mashup entry */
+static uint8_t  g_sample_swallow, g_global_swallow;
+static uint8_t  g_mash_page, g_t14_mash_held;
+static uint8_t  g_mash_t14_len[4] = { 1u, 2u, 3u, 4u }; /* defaults: 1/4, 1/8, 1/16, 1/32 */
+static uint8_t  g_mash_t14_mod[4];
 static uint8_t g_func_held, g_arp_down, g_arp_long, g_arp_ticks, g_kb_open, g_ui_dirty;
 static uint32_t g_tick_cnt;
 static struct ui_enc_state g_enc_st[8];
@@ -1324,6 +1330,8 @@ struct pat_state {
     uint8_t            ks_t916[132];
     uint8_t            ks_t18[72];
     char               trk_names[16][6];
+    uint8_t            mash_t14_len[4];
+    uint8_t            mash_t14_mod[4];
 };
 
 struct pat_file_hdr {
@@ -1379,6 +1387,7 @@ static void pat_capture(struct pat_state *p)
     poly_keyscale_export(p->ks_t916, sizeof(p->ks_t916));
     poly_keyscale_t18_export(p->ks_t18);
     copy_bytes(p->trk_names, g_trk_names, sizeof(g_trk_names));
+    for (i = 0; i < 4u; i++) { p->mash_t14_len[i] = g_mash_t14_len[i]; p->mash_t14_mod[i] = g_mash_t14_mod[i]; }
 }
 
 static void pat_apply(const struct pat_state *p)
@@ -1406,6 +1415,10 @@ static void pat_apply(const struct pat_state *p)
     poly_keyscale_t18_import(p->ks_t18);
     copy_bytes(g_trk_names, p->trk_names, sizeof(g_trk_names));
     for (i = 0; i < 16u; i++) g_trk_names[i][5] = 0;
+    for (i = 0; i < 4u; i++) {
+        g_mash_t14_len[i] = p->mash_t14_len[i] % 7u;
+        g_mash_t14_mod[i] = p->mash_t14_mod[i] % 11u;
+    }
 }
 
 static void pat_reset_defaults(void)
@@ -1416,7 +1429,11 @@ static void pat_reset_defaults(void)
     load_default_params();
     init_default_rack(g_host->fx_hdr);
     arp_ui_reset_defaults();
-    for (i = 0; i < 4; i++) g_mg_masks[i] = 0u;
+    for (i = 0; i < 4; i++) {
+        g_mg_masks[i] = 0u;
+        g_mash_t14_len[i] = (uint8_t)(i + 1);
+        g_mash_t14_mod[i] = 0u;
+    }
     g_host->fx_bus_send[0] = 127u;
     g_host->fx_bus_send[1] = 127u;
     g_host->fx_bus_send[2] = 127u;
@@ -1700,7 +1717,7 @@ static void toggle_chromatic_kb(void *brain, void *orig_ev)
 
 static void scan_kb(void *ctrl);
 
-/* Vertical fader-strip 16-Track Mixer (MIDI + SYN2): 1/2 = T1-8, 2/2 = T9-16 */
+/* 2-page 2x4 knob-matched 16-Track Mixer (MIDI + SAVE PROJ): 1/2 = T1-8, 2/2 = T9-16 */
 static void draw_view_mixer(void *bmp, int page2)
 {
     void *proj = page2 ? 0 : FW_GET_PROJECT();
@@ -1729,31 +1746,34 @@ static void draw_view_mixer(void *bmp, int page2)
         ui_fx_header(bmp, "MIX", page2 ? "T9-T16" : "T1-T8", page2 ? 2 : 1, 2, -1, 0, 0);
     }
 
+    fw_fillrect(bmp, 22, 27, 127, 27, 1);
     for (i = 0; i < 8; i++) {
-        int x0 = 26 + i * 13;
+        int col = i & 3;
+        int row = i >> 2;
+        int x0 = 23 + col * 26;
+        int y_base = row ? 0 : 28;
+        int by = y_base + 11;
         int tidx = (page2 ? 8 : 0) + i;
         int muted = (mutes & (uint16_t)(1u << tidx)) != 0;
         int lv = vols[i];
-        int fh = (lv * 26) / 127;
-        char lb[4], vb[8];
-        if (!page2) { lb[0] = (char)('1' + i); lb[1] = 0; }
-        else if (i == 0) { lb[0] = '9'; lb[1] = 0; }
-        else { lb[0] = '1'; lb[1] = (char)('0' + (i - 1)); lb[2] = 0; }
+        int fw = (lv * 19) / 127;
+        char hd[8], vb[8];
+        const char *tg = poly_trk_tag3((uint8_t)tidx);
+        int o = 0, j = 0;
+        if (tidx + 1 >= 10) hd[o++] = (char)('0' + (tidx + 1) / 10);
+        hd[o++] = (char)('0' + (tidx + 1) % 10);
+        hd[o++] = ' ';
+        while (tg[j] && o < 7) hd[o++] = tg[j++];
+        hd[o] = 0;
         if (muted) { vb[0] = 'M'; vb[1] = 0; }
         else       fmt_mix_num(lv, vb);
 
-        ui_text_fit_center(bmp, x0 - 3, x0 + 9, 47, poly_trk_tag3((uint8_t)tidx));
-        fw_framerect(bmp, x0, 17, x0 + 6, 45, 1);
-        if (!muted && fh > 0) fw_fillrect(bmp, x0 + 1, 18, x0 + 5, 18 + fh, 1);
-        if (g_fx_last_knob == (uint8_t)i) {
-            fw_fillrect(bmp, x0 - 2, 1, x0 + 8, 15, 0);
-            ui_text_fit_center(bmp, x0 - 2, x0 + 8, 9, lb);
-            ui_text_fit_center(bmp, x0 - 2, x0 + 8, 2, vb);
-            fw_fillrect(bmp, x0 - 2, 1, x0 + 8, 15, -1);
-        } else {
-            ui_text_fit_center(bmp, x0 - 2, x0 + 8, 9, lb);
-            ui_text_fit_center(bmp, x0 - 2, x0 + 8, 2, vb);
-        }
+        if (col < 3) fw_fillrect(bmp, x0 + 25, y_base + 1, x0 + 25, y_base + 24, 1);
+        ui_text_fit_center(bmp, x0 + 1, x0 + 23, y_base + 19, hd);
+        fw_framerect(bmp, x0 + 2, by, x0 + 22, by + 5, 1);
+        if (!muted && fw > 0) fw_fillrect(bmp, x0 + 3, by + 1, x0 + 2 + fw, by + 4, 1);
+        ui_text_fit_center(bmp, x0 + 2, x0 + 22, y_base + 3, vb);
+        if (g_fx_last_knob == (uint8_t)i) fw_fillrect(bmp, x0 + 2, y_base + 2, x0 + 22, y_base + 9, -1);
     }
 }
 
@@ -1881,6 +1901,10 @@ void ext_ui_tick(void *ctrl)
         g_last_led41 = 0xFFu;
     }
     update_leds();
+    {
+        int mr = (g_view == 0u && FW_IS_KEY_DOWN(KEY_TRK) && !g_func_held && !mg_in_mute()) || (g_t14_mash_held != 0u);
+        rack_leds_midi_retrig((uint8_t)mr, g_t14_mash_held);
+    }
     mg_tick();
     poly_ui_tick();
     arp_ui_tick();
@@ -1985,6 +2009,51 @@ int32_t ext_ui_key(void *brain, void *event)
         g_ren_swallow = 0u;
         return 1;
     }
+    /* Mixer entry moved to MIDI + SAVE PROJ (KEY_GLOBAL = 6). Runs BEFORE auto-close. */
+    if (kid == KEY_GLOBAL && down && !(flags & KF_REPEAT)) {
+        if (FW_IS_KEY_DOWN(KEY_TRK) && !g_kb_open && !mg_in_mute()) {
+            g_view = 5u;
+            g_fx_last_knob = 0xFFu;
+            g_global_swallow = 1u;
+            g_ui_dirty = 1u;
+            update_leds();
+            return 1;
+        }
+    }
+    if (!down && kid == KEY_GLOBAL && g_global_swallow) {
+        g_global_swallow = 0u;
+        return 1;
+    }
+    /* Quick Mashup Retrigger: MIDI held + T1..T4 (purple LEDs, configurable on MASHUP 2/2). */
+    if (kid >= KEY_T1 && kid <= KEY_T1 + 3) {
+        static const uint16_t lbits[7] = { 1u<<8, 1u<<9, 1u<<10, 1u<<11, 1u<<12, 1u<<13, 0u };
+        static const uint16_t mbits[11] = { 0u, 1u<<0, 1u<<1, 1u<<2, 1u<<3, 1u<<4, 1u<<5, 1u<<6, 1u<<7, 1u<<14, 1u<<15 };
+        uint8_t slot = (uint8_t)(kid - KEY_T1);
+        uint8_t bit = (uint8_t)(1u << slot);
+        if (!down && (g_t14_mash_held & bit)) {
+            int j;
+            uint16_t k = 0u;
+            g_t14_mash_held &= (uint8_t)~bit;
+            for (j = 0; j < 4; j++) if (g_t14_mash_held & (1u << j))
+                k |= (uint16_t)(lbits[g_mash_t14_len[j] % 7u] | mbits[g_mash_t14_mod[j] % 11u]);
+            h->mash_keys = k;
+            if (!g_t14_mash_held && g_view != 7u) h->flags &= (uint8_t)~RK_F_MASHUP;
+            rack_leds_midi_retrig((uint8_t)(g_t14_mash_held != 0u || FW_IS_KEY_DOWN(KEY_TRK)), g_t14_mash_held);
+            g_ui_dirty = 1u;
+            return 1;
+        }
+        if (down && !(flags & KF_REPEAT) && FW_IS_KEY_DOWN(KEY_TRK) && !func && !mg_in_mute()) {
+            uint16_t m = (uint16_t)(lbits[g_mash_t14_len[slot] % 7u] | mbits[g_mash_t14_mod[slot] % 11u]);
+            if (m) {
+                g_t14_mash_held |= bit;
+                h->flags |= RK_F_MASHUP;
+                h->mash_keys |= m;
+                rack_leds_midi_retrig(1u, g_t14_mash_held);
+                g_ui_dirty = 1u;
+                return 1;
+            }
+        }
+    }
     /* MASHUP entry: hold MIDI (TRK) + press VOICE (SAMPLE). KEY_SAMPLE sits inside the
      * KEY_TRK..KEY_TEMPO auto-close range below, so this runs BEFORE g_view==0 handling. */
     if (kid == KEY_SAMPLE && down && !(flags & KF_REPEAT)) {
@@ -2007,6 +2076,7 @@ int32_t ext_ui_key(void *brain, void *event)
     if (g_view == 7u) {
         if (!down || (flags & KF_REPEAT)) return 0;
         if (kid == KEY_NO) { mash_exit(h); update_leds(); return 1; }
+        if (kid == KEY_LEFT || kid == KEY_RIGHT) { g_mash_page ^= 1u; g_ui_dirty = 1u; return 1; }
         if (kid == 11) { mash_exit(h); update_leds(); return 0; } /* STOP */
         if (kid != KEY_SYN2) return 0; /* Including REC and PLAY */
         mash_exit(h);
@@ -2095,9 +2165,6 @@ int32_t ext_ui_key(void *brain, void *event)
     if (kid == KEY_SYN2) {
         if (func) {
             *g_host->fx_global_byp ^= 1u;
-        } else if (FW_IS_KEY_DOWN(KEY_TRK)) {
-            g_view = 5u; /* MIDI + SYN2 -> 16-Track Internal Mixer Page 1/2 (T1-8) */
-            g_fx_last_knob = 0xFFu;
         } else if (g_view == 5u || g_view == 6u) {
             g_view = (uint8_t)(g_view == 5u ? 6u : 5u); /* SYN2 flips T1-8 <-> T9-16 */
             g_fx_last_knob = 0xFFu;
@@ -2265,7 +2332,27 @@ int32_t ext_ui_enc(void *brain, void *event)
     int knob, raw, pushed, is_pushed, is_disc, d;
     (void)brain;
     if (!g_host) return 0;
-    if (g_view == 7u || g_view == 8u) return 1;
+    if (g_view == 7u) {
+        int knob = *(int32_t *)((char *)event + 12);
+        int raw  = *(int32_t *)((char *)event + 16);
+        int pushed = (*(const uint8_t *)((const char *)event + 20)) != 0;
+        if (g_mash_page == 1u && knob >= 1 && knob <= 8) {
+            int d = ui_enc_step(&g_enc_st[knob - 1], raw, pushed, 8, 0);
+            if (d != 0) {
+                if (knob <= 4) {
+                    int s = knob - 1;
+                    g_mash_t14_len[s] = (uint8_t)clampi((int)g_mash_t14_len[s] + (d > 0 ? 1 : -1), 0, 6);
+                } else {
+                    int s = knob - 5;
+                    g_mash_t14_mod[s] = (uint8_t)clampi((int)g_mash_t14_mod[s] + (d > 0 ? 1 : -1), 0, 10);
+                }
+                g_pat_used[g_cur_pat & 127u] = 1u;
+                g_ui_dirty = 1u;
+            }
+        }
+        return 1;
+    }
+    if (g_view == 8u) return 1;
     if (g_view == 0u) {
         int32_t r = poly_ui_enc(brain, event);
         if (r) { g_pat_used[g_cur_pat & 127u] = 1u; g_ui_dirty = 1u; }
@@ -2391,16 +2478,42 @@ void ext_ui_draw(void *bmp, void *ctrl)
     else if (g_view == 8u) draw_view_rename(bmp);
     else if (g_view == 9u) draw_view_chord(bmp);
     else if (g_view == 7u) {
+        static const char *const len_nm[7] = { "1/2","1/4","1/8","1/16","1/32","1/8T","OFF" };
+        static const char *const rep_nm[6] = { "1/2","1/4","1/8","16T","32T","8T" };
+        static const char *const mod_nm[11] = { "NONE","SC1","SC2","SC3","SC4","ACC","DEC","ROL","SPN","REV","HLF" };
         uint16_t keys = g_host->fx_hdr->mash_keys;
         int i;
-        fw_textf(bmp, fw_font5, 2, 55, 125, "MIDI+VOICE   NO:EXIT");
-        fw_textf(bmp, fw_font5, 2, 43, 125, "HOLD 9-14:LEN  TRIG=MOD");
-        fw_textf(bmp, fw_font5, 2, 32, 125, "1-4 SCRM 5 ACCL 6 DECL");
-        fw_textf(bmp, fw_font5, 2, 21, 125, "7 ROLL 8 SPIN 15RV 16HF");
-        for (i = 0; i < 16; ++i) {
-            int x = i * 8;
-            fw_framerect(bmp, x, 4, x + 6, 12, 1);
-            if (keys & (1u << i)) fw_fillrect(bmp, x + 1, 5, x + 5, 11, 1);
+        if (g_mash_page == 0u) {
+            fw_textf(bmp, fw_font5, 2, 57, 124, "MASHUP 1/2   L/R:MAP NO:X");
+            fw_fillrect(bmp, 0, 56, 127, 63, -1);
+            fw_framerect(bmp, 2, 46, 125, 53, 1);
+            ui_text_fit_center(bmp, 0, 127, 38, "TRIG 1-8 MODS");
+            ui_text_fit_center(bmp, 0, 127, 16, "TRIG 9-16 REPEAT");
+            for (i = 0; i < 16; i++) {
+                int x0 = (i & 7) * 16;
+                int y0 = (i < 8) ? 26 : 4;
+                const char *lbl = (i < 8) ? mod_nm[i + 1] : ((i < 14) ? rep_nm[i - 8] : mod_nm[i - 5]);
+                if (i >= 8 && i < 14 && (keys & (uint16_t)(1u << i)))
+                    fw_fillrect(bmp, 4 + (i - 8) * 20, 48, 22 + (i - 8) * 20, 51, 1);
+                fw_framerect(bmp, x0, y0, x0 + 14, y0 + 10, 1);
+                ui_text_fit_center(bmp, x0 + 1, x0 + 13, y0 + 2, lbl);
+                if (keys & (uint16_t)(1u << i)) fw_fillrect(bmp, x0 + 1, y0 + 1, x0 + 13, y0 + 9, -1);
+            }
+        } else {
+            fw_textf(bmp, fw_font5, 2, 57, 124, "MASHUP 2/2   T1-T4 MAP");
+            fw_fillrect(bmp, 0, 56, 127, 63, -1);
+            for (i = 0; i < 4; i++) {
+                int x0 = 3 + i * 31;
+                char tl[5];
+                tl[0] = 'M'; tl[1] = '+'; tl[2] = 'T'; tl[3] = (char)('1' + i); tl[4] = 0;
+                fw_framerect(bmp, x0, 12, x0 + 28, 51, 1);
+                ui_text_fit_center(bmp, x0 + 1, x0 + 27, 44, tl);
+                fw_fillrect(bmp, x0 + 1, 42, x0 + 27, 50, -1);
+                ui_text_fit_center(bmp, x0 + 1, x0 + 27, 30, len_nm[g_mash_t14_len[i] % 7u]);
+                ui_text_fit_center(bmp, x0 + 1, x0 + 27, 20, "MOD");
+                ui_text_fit_center(bmp, x0 + 1, x0 + 27, 14, mod_nm[g_mash_t14_mod[i] % 11u]);
+            }
+            ui_text_fit_center(bmp, 0, 127, 2, "A-D:LEN E-H:MOD L/R:PG");
         }
     }
 }

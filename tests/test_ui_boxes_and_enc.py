@@ -202,6 +202,7 @@ def main():
         uc.reg_write(UC_M68K_REG_D0, 1 if k in key_down_set else 0)
 
     u.hook_add(UC_HOOK_CODE, hook_kd, None, begin=0x400D399C, end=0x400D399C)
+    u.hook_add(UC_HOOK_CODE, hook_fillrect, None, begin=0x400C1BCE, end=0x400C1BCE)
     u.hook_add(UC_HOOK_CODE, hook_framerect, None, begin=0x400C19B2, end=0x400C19B2)
     u.hook_add(UC_HOOK_CODE, hook_textf, None, begin=0x400C27A4, end=0x400C27A4)
     u.hook_add(UC_HOOK_CODE, hook_get_proj, None, begin=0x40138882, end=0x40138882)
@@ -882,8 +883,8 @@ def main():
     frames.clear(); fills.clear(); texts.clear()
     u.mem_write(g_view, b"\x05")
     call("ext_ui_draw", BMP, CTRL)
-    assert any(s == "M" and y == 2 for _, y, s, _, _ in texts), f"muted strip missing M badge: {texts}"
-    assert any(s == "1SH" for _, _, s, _, _ in texts), f"mixer missing 3-char machine tag: {texts}"
+    assert any(s == "M" and y in (3, 31) for _, y, s, _, _ in texts), f"muted strip missing M badge: {texts}"
+    assert any("1SH" in s for _, _, s, _, _ in texts), f"mixer missing 3-char machine tag: {texts}"
 
     # MIDI + SONG opens g_view == 8 (rename), arrows pick preset, TRIG types, YES saves
     u.mem_write(g_view, b"\x00")
@@ -973,6 +974,55 @@ def main():
     assert u.mem_read(g_view, 1) == b"\x00"
     assert list(u.mem_read(CHORD_BUF + step_off, 4)) == [0, 0, 0, 0]
     print("PASS: Wave 11 Step-Chord editor (page-aware entry, triad sort, draw, toggle, NO undo)")
+
+    # =========================================================================
+    # 8. WAVE 12: MIDI+SAVE PROJ Mixer, MIDI+T1..T4 retrigger, MASHUP 1/2 & 2/2
+    # =========================================================================
+    u.mem_write(g_view, b"\x00")
+    u.mem_write(HDR, bytes(24))
+    key_down_set.add(2)  # hold MIDI (KEY_TRK)
+    try:
+        assert key(6, 1) == 1 and u.mem_read(g_view, 1) == b"\x05", "MIDI+SAVE PROJ must open Mixer"
+        assert key(6, 0x10) == 1, "SAVE PROJ release must be swallowed"
+        u.mem_write(g_view, b"\x00")
+        assert key(49, 1) == 1, "MIDI+T1 must trigger mashup retrigger"
+        assert u.mem_read(HDR, 1)[0] & 0x20, "RK_F_MASHUP must be set"
+        assert struct.unpack(">H", u.mem_read(HDR + 6, 2))[0] == (1 << 9), "T1 default = 1/4 (bit 9)"
+        assert key(49, 0x10) == 1, "T1 release must be swallowed"
+        assert not (u.mem_read(HDR, 1)[0] & 0x20), "RK_F_MASHUP must clear on release"
+    finally:
+        key_down_set.discard(2)
+    # Audit MASHUP 1/2 and 2/2 screens
+    u.mem_write(g_view, b"\x07")
+    u.mem_write(sym["g_mash_page"], b"\x00")
+    frames.clear(); fills.clear(); texts.clear()
+    call("ext_ui_draw", BMP, CTRL)
+    assert any("MASHUP 1/2" in s for _, _, s, _, _ in texts), texts
+    key(17, 1)  # RIGHT flips to 2/2
+    assert u.mem_read(sym["g_mash_page"], 1) == b"\x01"
+    frames.clear(); fills.clear(); texts.clear()
+    call("ext_ui_draw", BMP, CTRL)
+    assert any("MASHUP 2/2" in s for _, _, s, _, _ in texts), texts
+    u.mem_write(g_view, b"\x00")
+    u.mem_write(sym["g_mash_page"], b"\x00")
+    # Verify FUNC+SYN1 picker draws distinct per-tab hero art for tabs 0..3
+    u.mem_write(FW_ACTIVE_TRK, words(8))
+    u.mem_write(g_picker_open, b"\x01")
+    u.mem_write(g_picker_row, b"\x00")
+    tab_sigs = set()
+    for tab in range(4):
+        u.mem_write(g_picker_tab, bytes([tab]))
+        frames.clear(); fills.clear(); texts.clear()
+        call("poly_ui_draw", BMP, CTRL)
+        assert any(s in ("MIDI", "SYNT", "MNM", "PERC") for _, _, s, _, _ in texts), f"tab {tab}: {texts}"
+        mid_sig = (
+            tuple((x0, y0, x1, y1, c) for x0, y0, x1, y1, c in fills if x0 >= 23 and x1 <= 55 and y0 >= 24 and y1 <= 52),
+            tuple((x0, y0, x1, y1, c) for x0, y0, x1, y1, c in frames if x0 >= 23 and x1 <= 55 and y0 >= 24 and y1 <= 52),
+        )
+        tab_sigs.add((tab, len(mid_sig[0]), len(mid_sig[1])))
+    u.mem_write(g_picker_open, b"\x00")
+    assert len({(nf, nr) for _, nf, nr in tab_sigs}) == 4, f"picker tab art not distinct: {tab_sigs}"
+    print("PASS: Wave 12 MIDI+SAVE PROJ Mixer + MIDI+T1 retrigger + MASHUP 1/2 & 2/2 + 4-tab picker hero art")
 
     print("ALL BOX TEXT, ENCODER, FX VIEW PIXEL AUDIT & LED CLAIM TESTS PASSED!")
 

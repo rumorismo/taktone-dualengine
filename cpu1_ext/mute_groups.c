@@ -112,6 +112,7 @@ static void sc_toggle_enabled(int s)
 #define PAL_RED_HI    3
 #define PAL_GRN_HI    9
 #define PAL_GRN_LO   11
+#define PAL_CYN_LO   18 /* Verified OS 1.54 ROM 0x401ba941: rgb(3,10,10) */
 #define PAL_YLW_HI   23 /* Verified OS 1.54 ROM 0x401ba941: rgb(15,15,0) */
 #define PAL_YLW_LO   24 /* Verified OS 1.54 ROM 0x401ba941: rgb(8,8,0) */
 #define PAL_CYN_HI   25
@@ -138,6 +139,17 @@ static uint8_t  g_mg_play_swallow;
 static uint8_t  g_mg_t_swallow;   /* bitmask 0..3 of T1..T4 presses we consumed (symmetric release!) */
 static uint8_t  g_mg_led_cache[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
 static int8_t   g_mg_locked = -1;  /* 0..3 = locked group (solid red, held ON), -1 = none */
+static uint8_t  g_midi_retrig_on, g_midi_retrig_held;
+
+void rack_leds_midi_retrig(uint8_t on, uint8_t held)
+{
+    if (g_midi_retrig_on && !on) {
+        int i;
+        for (i = 0; i < 4; i++) g_mg_led_cache[i] = 0xFFu;
+    }
+    g_midi_retrig_on = on ? 1u : 0u;
+    g_midi_retrig_held = (uint8_t)(held & 0x0Fu);
+}
 static uint8_t  g_mg_func_preview;
 static uint8_t  g_sc_seen_cache[4];
 
@@ -291,19 +303,26 @@ static void commit_queued_groups(void)
 static void update_t1_t4_leds(void)
 {
     int g;
-    if (!TAKTONE_LED_INITED || (!g_mg_in_mute && !g_mg_func_preview)) return;
+    if (!TAKTONE_LED_INITED || (!g_mg_in_mute && !g_mg_func_preview && !g_midi_retrig_on)) return;
+    if (g_midi_retrig_on && !g_mg_in_mute && !g_mg_func_preview) {
+        for (g = 0; g < 4; g++) {
+            uint8_t pal = (g_midi_retrig_held & (1u << g)) ? PAL_PRP_HI : PAL_PRP_MD;
+            ext_set_phys_led((uint8_t)(46u + g), pal, &g_mg_led_cache[g]);
+        }
+        return;
+    }
     for (g = 0; g < 4; g++) {
         uint8_t pal;
         if (g_mg_locked == g) {
             pal = PAL_RED_HI;                                          /* LOCKED: solid bright red */
         } else if (g_mg_queued & (1u << g)) {
-            pal = (g_mg_ticks & 4u) ? PAL_CYN_HI : PAL_PRP_HI;        /* bar-end toggle queued */
+            pal = (g_mg_ticks & 4u) ? PAL_CYN_HI : PAL_CYN_LO;        /* bar-end toggle queued */
         } else if (g_mg_active & (1u << g)) {
-            pal = PAL_CYN_HI;                                          /* ACTIVE */
+            pal = PAL_CYN_HI;                                          /* ACTIVE: bright cyan */
         } else if (g_mg_held_g == g || g_mg_masks[g] != 0u) {
-            pal = PAL_PRP_HI;                                          /* saved / being edited */
+            pal = PAL_CYN_LO;                                          /* saved / being edited: dim cyan */
         } else {
-            pal = PAL_PRP_LO;                                          /* empty: dim purple */
+            pal = PAL_OFF;                                             /* empty: off */
         }
         ext_set_phys_led((uint8_t)(46u + g), pal, &g_mg_led_cache[g]);
     }
