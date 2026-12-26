@@ -48,6 +48,15 @@ uint8_t ks_t18_apply_note(uint8_t t, uint8_t note)
     return keyscale_note(note, shift, g_keyscale.root, g_keyscale.scale_mask);
 }
 
+/* seq-events hook: transposes BOTH stock samples and CPU2 synths on T1-T8 cleanly! */
+void ks_fire_notes(int32_t track, int32_t step, int8_t notes[4])
+{
+    (void)step;
+    if (!g_keyscale.enabled || track < 0 || track >= 8) return;
+    if (!(g_ks_t18_targets & (1u << track)) || notes[0] < 0) return;
+    notes[0] = (int8_t)ks_t18_apply_note((uint8_t)track, (uint8_t)notes[0]);
+}
+
 void keyscale_t18_resident_set(uint8_t targets, const int8_t tr[8])
 {
     uint32_t i;

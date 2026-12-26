@@ -1611,30 +1611,57 @@ static void toggle_chromatic_kb(void *brain, void *orig_ev)
 
 static void scan_kb(void *ctrl);
 
-/* Uniform default Digitakt Internal Mixer (MIDI + SYN2): 1/2 = T1-8, 2/2 = T9-16 */
+/* Vertical fader-strip 16-Track Mixer (MIDI + SYN2): 1/2 = T1-8, 2/2 = T9-16 */
 static void draw_view_mixer(void *bmp, int page2)
 {
     void *proj = page2 ? 0 : FW_GET_PROJECT();
     void *set  = proj ? FW_GET_SETTINGS(proj) : 0;
-    int i;
+    int i, vols[8];
+    char rib[24];
+
     ui_stock_sidebar(bmp, "MIX", page2 ? "9-16" : "1-8", page2 ? 2 : 1, 2, -1, 0);
     for (i = 0; i < 8; i++) {
-        int lv = 0;
-        char lb[5], vb[10];
         if (!page2) {
-            lb[0] = 'T'; lb[1] = (char)('1' + i); lb[2] = 0;
-            if (set) {
-                int32_t raw = FW_GET_TRK_LVL(set, i) >> 8;
-                lv = clampi((int)raw, 0, 127);
-            }
+            int32_t raw = set ? (FW_GET_TRK_LVL(set, i) >> 8) : 0;
+            vols[i] = clampi((int)raw, 0, 127);
         } else {
-            lb[0] = 'T';
-            if (i == 0) { lb[1] = '9'; lb[2] = 0; }
-            else        { lb[1] = '1'; lb[2] = (char)('0' + (i - 1)); lb[3] = 0; }
-            lv = (int)poly_ui_get_vol((uint8_t)i);
+            vols[i] = (int)poly_ui_get_vol((uint8_t)i);
         }
+    }
+
+    if (g_fx_last_knob < 8u) {
+        int trk = (page2 ? 9 : 1) + (int)g_fx_last_knob;
+        char vb[8];
+        fmt_mix_num(vols[g_fx_last_knob], vb);
+        fw_textf(bmp, fw_font5, 25, 57, 100, "TRACK %d VOL: %s", trk, vb);
+        fw_fillrect(bmp, 22, 56, 127, 63, -1);
+    } else {
+        ui_fx_header(bmp, "MIX", page2 ? "T9-T16" : "T1-T8", page2 ? 2 : 1, 2, -1, 0, 0);
+    }
+    (void)rib;
+
+    for (i = 0; i < 8; i++) {
+        int x0 = 26 + i * 13;
+        int lv = vols[i];
+        int fh = (lv * 31) / 127;
+        char lb[4], vb[8];
+        if (!page2) { lb[0] = (char)('1' + i); lb[1] = 0; }
+        else if (i == 0) { lb[0] = '9'; lb[1] = 0; }
+        else { lb[0] = '1'; lb[1] = (char)('0' + (i - 1)); lb[2] = 0; }
         fmt_mix_num(lv, vb);
-        ui_stock_knob(bmp, i, lb, vb, lv, KN_VOL, g_fx_last_knob == (uint8_t)i, 0);
+
+        fw_framerect(bmp, x0, 18, x0 + 6, 51, 1);
+        if (fh > 0) fw_fillrect(bmp, x0 + 1, 19, x0 + 5, 19 + fh, 1);
+        else        ui_text_fit_center(bmp, x0, x0 + 6, 32, "M");
+        if (g_fx_last_knob == (uint8_t)i) {
+            fw_fillrect(bmp, x0 - 2, 1, x0 + 8, 15, 0);
+            ui_text_fit_center(bmp, x0 - 2, x0 + 8, 9, lb);
+            ui_text_fit_center(bmp, x0 - 2, x0 + 8, 2, vb);
+            fw_fillrect(bmp, x0 - 2, 1, x0 + 8, 15, -1);
+        } else {
+            ui_text_fit_center(bmp, x0 - 2, x0 + 8, 9, lb);
+            ui_text_fit_center(bmp, x0 - 2, x0 + 8, 2, vb);
+        }
     }
 }
 

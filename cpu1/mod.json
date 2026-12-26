@@ -149,6 +149,7 @@
     { "event": "ev_tick",           "fn": "rack_ui_tick",       "order": 92 },
     { "event": "ev_render_voices",  "fn": "rack_render_voices", "order": 20 },
     { "event": "ev_render_master",  "fn": "rack_render_master", "order": 50 },
+    { "event": "ev_fire_notes",     "fn": "ks_fire_notes",      "order": 50 },
     { "event": "ev_render_out",     "fn": "router_flush",       "order": 50 },
     { "event": "ev_settings",       "fn": "router_settings",    "order": 50 },
     { "event": "ev_key",            "fn": "rack_fx_key",        "order": 30 },

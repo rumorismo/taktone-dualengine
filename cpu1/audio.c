@@ -10,7 +10,6 @@ struct fx_status   g_ui_fx_status;
 volatile uint8_t   g_ui_fx_global_bypass = 0;
 volatile uint8_t   g_ui_bus_send[4] = { 127, 127, 127, 0 };
 extern volatile uint8_t g_poly_enabled_mask;
-extern uint8_t ks_t18_apply_note(uint8_t t, uint8_t note);
 
 /* 64-entry SPSC ring buffer (UI task produces, audio IRQ drains up to 16/block into mailbox) */
 #define DELTA_RING_N    64u
@@ -172,11 +171,6 @@ static void build_track_ctrl(int t, uint8_t eng, struct track_ctrl *c, uint32_t 
 
     if (eng == ENG_OB1) {
         int32_t note = fw_voice_note[t];
-        int32_t nm = note >> 16;
-        if (nm >= 0 && nm <= 127) {
-            uint8_t kn = ks_t18_apply_note((uint8_t)t, (uint8_t)nm);
-            note += ((int32_t)kn - nm) << 16;
-        }
         int32_t frq1 = k_clamp(cm_src_value(t, 0), 63) - 32;
         int32_t frq2 = k_clamp(cm_src_value(t, 4), 63) - 32;
         int32_t p1 = note + frq1 * 65536 + k_fine(cm_src_value(t, 1));
@@ -194,14 +188,8 @@ static void build_track_ctrl(int t, uint8_t eng, struct track_ctrl *c, uint32_t 
     }
 
     {
-        int32_t raw_note = fw_voice_note[t];
-        int32_t nm = raw_note >> 16;
-        if (nm >= 0 && nm <= 127) {
-            uint8_t kn = ks_t18_apply_note((uint8_t)t, (uint8_t)nm);
-            raw_note += ((int32_t)kn - nm) << 16;
-        }
         int32_t tune_16_16 = ((int32_t)cm_src_value(t, 0) - 0x4000) << 8;
-        int32_t note_16_16 = raw_note + tune_16_16;
+        int32_t note_16_16 = fw_voice_note[t] + tune_16_16;
 
         if (eng == ENG_SOPHIE) {
             int32_t p = note_16_16 + 0x30000;
