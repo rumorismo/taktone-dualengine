@@ -66,13 +66,14 @@ def main():
     u.mem_write(CLIP_OBJ + 4, MIDI_OBJ.to_bytes(4, "big"))
     u.mem_write(MIDI_OBJ, VTABLE.to_bytes(4, "big"))
     u.mem_write(VTABLE - 4, RTTI.to_bytes(4, "big"))
-    for addr in (0x4000EB1C, 0x4000E930, 0x4000EBD2, 0x4000EA24):
+    for addr in (0x4000EB1C, 0x4000E930, 0x4000EBD2, 0x4000EA24, 0x4001A484, 0x40017FB8, 0x40017DE4):
         u.mem_write(addr, bytes.fromhex("70014e75"))  # native success=true; rts
     u.mem_write(0x400BEC9E, bytes.fromhex("4fef00084e75"))  # setter tail epilogue stub
     hooks = {name: fw_syms[name] for name in (
         "rack_midi_cp_copy", "rack_midi_cp_clear", "rack_midi_cp_paste",
         "rack_midi_cp_undo_clear", "rack_midi_cp_undo_paste",
         "rack_midi_cp_setter",
+        "rack_pat_cp_copy", "rack_pat_cp_paste", "rack_pat_cp_undo_paste",
     )}
 
     def put_pattern(seed):
@@ -80,14 +81,15 @@ def main():
             (0, "g_px", 15), (1, "g_px_eng", 1), (2, "g_pf", 4),
             (3, "g_pa_over", 1), (4, "g_plfo", 16),
         ):
-            addr = syms[name] + (0 if name == "g_px_eng" else 0)
-            u.mem_write(addr, bytes((seed + j) & 0x7F for j in range(size)))
+            u.mem_write(syms[name], bytes((seed + j) & 0x7F for j in range(size)))
+        nm = f"T{seed % 9}".encode("ascii").ljust(6, b"\x00")
+        u.mem_write(syms["g_trk_names"] + 8 * 6, nm)
 
     def state():
         return b"".join(bytes(u.mem_read(syms[name], n)) for name, n in (
             ("g_px", 15), ("g_px_eng", 1), ("g_pf", 4),
             ("g_pa_over", 1), ("g_plfo", 16),
-        ))
+        )) + bytes(u.mem_read(syms["g_trk_names"] + 8 * 6, 6))
 
     put_pattern(11)
     copied = state()
@@ -95,7 +97,7 @@ def main():
     put_pattern(41)
     before_paste = state()
     call(u, hooks["rack_midi_cp_paste"], (0x42202000, 1))
-    assert state() == copied, "paste did not restore the primary sidecar"
+    assert state() == copied, "paste did not restore the primary sidecar (incl. track name)"
     call(u, hooks["rack_midi_cp_undo_paste"], (0x42202000, 2))
     assert state() == before_paste, "paste undo did not restore its preimage"
 
@@ -111,7 +113,7 @@ def main():
     after_setter = state()
     call(u, hooks["rack_midi_cp_paste"], (0x42202000, 0))
     assert state() == after_setter, "stale sidecar survived primary setter invalidation"
-    print("PASS: typed primary copy/paste, clear/paste undo preimages, setter invalidation.")
+    print("PASS: typed primary copy/paste (incl. track name), clear/paste undo preimages, setter invalidation.")
 
 
 if __name__ == "__main__":

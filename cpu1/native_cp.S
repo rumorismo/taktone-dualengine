@@ -73,6 +73,56 @@
         CP_CALL2 rack_midi_cp_undo_clear, NATIVE_UNDO, 3
         CP_CALL2 rack_midi_cp_undo_paste, NATIVE_UNDO, 4
 
+/* MainScreenView pattern COPY / PASTE / UNDO-PASTE hooks:
+ *   0x4002c162 -> 0x4001a484(mgr, patIdx)       action 10 (copy)
+ *   0x4002c1a6 -> 0x40017fb8(mgr, patIdx, 2)    action 13 (undo paste when d0 != 0)
+ *   0x4002c1c4 -> 0x40017de4(mgr, patIdx, 1)    action 11 pre / 12 post (paste) */
+        .macro PAT_POST action
+        lea     -60(%sp), %sp
+        movem.l %d0-%d7/%a0-%a6, (%sp)
+        clr.l   -(%sp)
+        move.l  72(%sp), -(%sp)       /* patIdx (orig sp+8) */
+        move.l  #\action, -(%sp)
+        jsr     EXT_FN_NATIVE_CP
+        lea     12(%sp), %sp
+        movem.l (%sp), %d0-%d7/%a0-%a6
+        lea     60(%sp), %sp
+        .endm
+
+        .globl  rack_pat_cp_copy
+rack_pat_cp_copy:
+        move.l  8(%sp), -(%sp)
+        move.l  8(%sp), -(%sp)
+        jsr     0x4001a484
+        addq.l  #8, %sp
+        PAT_POST 10
+        rts
+
+        .globl  rack_pat_cp_undo_paste
+rack_pat_cp_undo_paste:
+        move.l  12(%sp), -(%sp)
+        move.l  12(%sp), -(%sp)
+        move.l  12(%sp), -(%sp)
+        jsr     0x40017fb8
+        lea     12(%sp), %sp
+        tst.b   %d0
+        beq.s   1f
+        PAT_POST 13
+1:      rts
+
+        .globl  rack_pat_cp_paste
+rack_pat_cp_paste:
+        PAT_POST 11
+        move.l  12(%sp), -(%sp)
+        move.l  12(%sp), -(%sp)
+        move.l  12(%sp), -(%sp)
+        jsr     0x40017de4
+        lea     12(%sp), %sp
+        tst.b   %d0
+        beq.s   1f
+        PAT_POST 12
+1:      rts
+
 /* Intercept the native shared_ptr setter to invalidate primary snapshots on
  * every primary replacement/clear, including same-address allocator reuse. */
         .globl  rack_midi_cp_setter

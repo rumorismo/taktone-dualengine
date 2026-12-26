@@ -950,6 +950,20 @@ int32_t poly_ui_enc(void *brain, void *event)
     raw    = *(int32_t *)((char *)event + 16);
     pushed = (*(const uint8_t *)((const char *)event + 20)) != 0;
 
+    /* LEVEL/DATA knob (ev+12 == 0 or 9) always adjusts active T9-16 volume across picker/KSCL/synth pages */
+    if (knob == 0 || knob == 9) {
+        int32_t trk = FW_ACTIVE_TRK;
+        if (trk >= 8 && trk < 16) {
+            uint8_t mt = (uint8_t)(trk - 8);
+            int st = ui_enc_step(&g_lvl_st, raw, pushed, 4, 1);
+            if (st != 0) {
+                uint8_t nv = clamp_u8((int)p_u7(LIVE_MIDI_PARAMS(mt), SLOT_SEL1 + 7) + st, 0, 127);
+                set_midi_slot(mt, SLOT_SEL1 + 7, nv, 23);
+            }
+            return 1;
+        }
+    }
+
     if (g_picker_open) {
         if (knob >= 1 && knob <= 8) {
             uint8_t n = g_ptab[g_picker_tab].n;
@@ -1276,8 +1290,14 @@ void poly_ui_draw(void *bmp, void *ctrl)
             fw_fillrect(bmp, 14, ty, 15, ty, 1);
         }
         ui_text_fit_center(bmp, 1, 19, 2, "LEV");
-        /* Center column: open engine icon + < TAB > + 4 tab dots (no box frame!) */
-        if (eng_icon(current)) fw_blit(bmp, eng_icon(current), 34, 30, 0);
+        /* Center column: framed badge w/ highlighted engine icon + short tag + < TAB > + 4 dots */
+        {
+            uint8_t sel_eng = g_ptab[g_picker_tab].e[g_picker_row];
+            const void *sic = eng_icon(sel_eng);
+            fw_framerect(bmp, 25, 27, 54, 49, 1);
+            if (sic) fw_blit(bmp, sic, 34, 39, 0);
+            ui_text_fit_center(bmp, 26, 53, 29, g_eng_short[sel_eng]);
+        }
         ui_text_fit_center(bmp, 22, 57, 16, g_ptab_names[g_picker_tab]);
         fw_textf(bmp, fw_font5, 23, 16, 6, "<");
         fw_textf(bmp, fw_font5, 53, 16, 6, ">");
@@ -1286,15 +1306,15 @@ void poly_ui_draw(void *bmp, void *ctrl)
             if (i == (int)g_picker_tab) fw_fillrect(bmp, x, 7, x + 3, 10, 1);
             else                        fw_fillrect(bmp, x + 1, 8, x + 2, 9, 1);
         }
-        /* Right column: open 6-row icon + label list (no outer box, no vertical dividers!) */
+        /* Right column: open 6-row icon + label list; draw FIRST then invert selected/current ONCE! */
         for (i = 0; i < 6 && (start + i) < (int)tn; i++) {
             uint8_t row = (uint8_t)(start + i);
             uint8_t idx = g_ptab[g_picker_tab].e[row];
             int y = 46 - i * 8;
             const void *ic = eng_icon(idx);
-            if (idx == current) fw_fillrect(bmp, 59, y, 126, y + 7, -1);
             if (ic) fw_blit(bmp, ic, 60, y + 1, 0);
             fw_textf(bmp, fw_font5, 73, y + 1, 50, "%s", g_eng_names[idx]);
+            if (idx == current) fw_fillrect(bmp, 59, y, 126, y + 7, -1);
             if (row == g_picker_row) fw_framerect(bmp, 59, y, 126, y + 7, 1);
         }
         return;
@@ -1331,19 +1351,18 @@ void poly_ui_draw(void *bmp, void *ctrl)
             ui_text_fit_center(bmp, 103, 123, 38, all_on ? "ON" : "OFF");
             if (all_on) fw_fillrect(bmp, 103, 37, 123, 50, -1);
 
-            /* Row A: T1..T8 */
+            /* Row A: T1..T8 — draw text on black, then invert affected tracks ONCE */
             fw_textf(bmp, fw_font5, 24, 24, 6, "A");
             for (i = 0; i < 8; i++) {
                 int x = 31 + i * 12;
                 int on = (g_ks_t18_targets[mt] & (1u << i)) != 0;
                 char nb[4];
                 nb[0] = (char)('1' + i); nb[1] = 0;
-                if (on) fw_fillrect(bmp, x, 22, x + 9, 30, 1);
                 ui_text_fit_center(bmp, x, x + 9, 24, nb);
                 if (on) fw_fillrect(bmp, x, 22, x + 9, 30, -1);
                 if (g_ks_cursor == (uint8_t)i) fw_framerect(bmp, x - 1, 21, x + 10, 31, 1);
             }
-            /* Row M: T9..T16 */
+            /* Row M: T9..T16 — draw text on black, then invert affected tracks ONCE */
             fw_textf(bmp, fw_font5, 24, 12, 6, "M");
             for (i = 0; i < 8; i++) {
                 int x = 31 + i * 12;
@@ -1352,7 +1371,6 @@ void poly_ui_draw(void *bmp, void *ctrl)
                 char nb[4];
                 if (i == 0) { nb[0] = '9'; nb[1] = 0; }
                 else { nb[0] = '1'; nb[1] = (char)('0' + (i - 1)); nb[2] = 0; }
-                if (on) fw_fillrect(bmp, x, 10, x + 9, 18, 1);
                 ui_text_fit_center(bmp, x, x + 9, 12, nb);
                 if (on) fw_fillrect(bmp, x, 10, x + 9, 18, -1);
                 if (!elig) fw_fillrect(bmp, x + 1, 9, x + 8, 9, 1);

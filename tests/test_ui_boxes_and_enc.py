@@ -147,6 +147,7 @@ def main():
         0x400084FE, 0x41100200,  # push_delta stub
         0x400C9B1C, 0x4001D8A8, 0x40014E70, 0x400EB542,
         0x40020DA6, 0x40015786, 0x40012B12, 0x4001289C,
+        0x40020008, 0x400130C4, 0x40020DE2,
     ):
         u.mem_write(addr, bytes.fromhex("70004e75"))  # moveq #0,d0; rts
     for addr in (0x4001FDEE, 0x4001FD74, 0x40138882, 0x40014D86, 0x400D399C, 0x4001D5F2):
@@ -832,12 +833,12 @@ def main():
     assert led_claims == expect_purple(0x00F0), f"helper-driven MASHUP purple wrong: {led_claims}"
     call("rack_leds_mashup", 0, 0)
 
-    # KEYSCALE green wash on KeyboardView while active track is an armed source MT:
+    # KEYSCALE yellow wash on KeyboardView while active track is an armed source MT:
     u.mem_write(FW_ACTIVE_TRK, words(8))       # track 9
     u.mem_write(g_keyscale + 0, b"\x01")       # mt0 enabled
     led_claims.clear()
     call("ext_kb_update_leds", 0, 0, 0)
-    assert led_claims == [(FAKE_MGR, t, 2, 11) for t in range(16)], f"KB KEYSCALE green wash wrong: {led_claims}"
+    assert led_claims == [(FAKE_MGR, t, 2, 24) for t in range(16)], f"KB KEYSCALE yellow wash wrong: {led_claims}"
 
     # MASHUP outranks KEYSCALE when both are on:
     u.mem_write(HDR + 0, b"\x20")
@@ -846,13 +847,13 @@ def main():
     assert led_claims == expect_purple(0), f"MASHUP must outrank KEYSCALE on KB: {led_claims}"
     u.mem_write(HDR + 0, bytes(1))
 
-    # PatternGridView: bright green on active trigs ONLY (empty steps left clear for Grid Rec):
+    # PatternGridView: bright yellow on active trigs ONLY (empty steps left clear for Grid Rec):
     pg_state["page"] = 1
     trig_steps.clear()
     trig_steps.update((16, 19))
     led_claims.clear()
     call("ext_pg_update_leds", pg_obj, 0, 0)
-    assert led_claims == [(FAKE_MGR, t, 2, 9) for t in (0, 3)], \
+    assert led_claims == [(FAKE_MGR, t, 2, 23) for t in (0, 3)], \
         f"PG KEYSCALE trig highlight wrong: {led_claims}"
 
     # Unarmed keyscale or audio track => no green claims; cleared mashup => no purple claims:
@@ -917,8 +918,29 @@ def main():
     frames.clear(); fills.clear(); texts.clear()
     call("ext_ui_draw", BMP, CTRL)
     assert any("TRACK 3 SNAR:" in s for _, _, s, _, _ in texts), f"mixer ribbon missing custom name: {texts}"
+    # FUNC + TRIG 3 inside Mixer toggles mute (swallows release)
+    u.mem_write(sym["g_func_held"], b"\x01")
+    assert key(24 + 2, 1) == 1
+    assert key(24 + 2, 0x10) == 1
+    u.mem_write(sym["g_func_held"], b"\x00")
     u.mem_write(g_view, b"\x00")
-    print("PASS: Wave 8 mixer M badge + machine tags + custom ribbon + MIDI+SONG rename + switch flash")
+    # Also verify LEVEL knob works in custom screens
+    u.mem_write(g_view, b"\x05")
+    assert enc(0, -4) == 1, "LEVEL knob must be handled in Mixer"
+    u.mem_write(g_view, b"\x00")
+    # Also verify Rack Dashboard Knob D relabels dynamically (TONE->LIM, HALO->FRZ)
+    u.mem_write(HDR + 8, bytes([1, 2, 3, 0]))
+    u.mem_write(sym["g_sel_slot"], b"\x00")
+    frames.clear(); fills.clear(); texts.clear()
+    u.mem_write(g_view, b"\x01")
+    call("ext_ui_draw", BMP, CTRL)
+    assert any(s == "LIM" for _, _, s, _, _ in texts), f"TONE dashboard D should be LIM: {texts}"
+    u.mem_write(sym["g_sel_slot"], b"\x01")
+    frames.clear(); fills.clear(); texts.clear()
+    call("ext_ui_draw", BMP, CTRL)
+    assert any(s == "FRZ" for _, _, s, _, _ in texts), f"HALO dashboard D should be FRZ: {texts}"
+    u.mem_write(g_view, b"\x00")
+    print("PASS: Wave 8+10 mixer M badge + FUNC+TRIG mute + LEVEL + Rack D + rename + switch flash + yellow KSCL")
 
     print("ALL BOX TEXT, ENCODER, FX VIEW PIXEL AUDIT & LED CLAIM TESTS PASSED!")
 

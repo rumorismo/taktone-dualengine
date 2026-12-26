@@ -112,6 +112,8 @@ static void sc_toggle_enabled(int s)
 #define PAL_RED_HI    3
 #define PAL_GRN_HI    9
 #define PAL_GRN_LO   11
+#define PAL_YLW_HI   23 /* Verified OS 1.54 ROM 0x401ba941: rgb(15,15,0) */
+#define PAL_YLW_LO   24 /* Verified OS 1.54 ROM 0x401ba941: rgb(8,8,0) */
 #define PAL_CYN_HI   25
 #define PAL_PRP_HI   26
 #define PAL_PRP_MD   28
@@ -231,6 +233,16 @@ uint16_t mg_get_mutes(void)
     uint8_t sub = 0u;
     if (qm_active_view(&sub)) return read_live_mutes(sub);
     return (uint16_t)(read_live_mutes(0u) | read_live_mutes(1u));
+}
+
+void mg_toggle_mute(uint8_t trk)
+{
+    uint8_t sub = g_mg_submode & 1u;
+    uint16_t m;
+    if (trk >= 16u) return;
+    qm_active_view(&sub);
+    m = read_live_mutes(sub);
+    write_live_mutes(sub, (uint16_t)(m ^ (uint16_t)(1u << trk)));
 }
 
 static uint16_t active_group_or(void)
@@ -604,7 +616,7 @@ void ext_kb_update_leds(void *kb, uint32_t a1, uint32_t a2)
             claim_mashup_purple(mgr, held);
         } else if (poly_keyscale_armed(FW_ACTIVE_TRK)) {
             for (t = 0; t < 16; t++)
-                FW_LED_SET(mgr, FW_TRIG_TO_LED(t), 2, PAL_GRN_LO);
+                FW_LED_SET(mgr, FW_TRIG_TO_LED(t), 2, PAL_YLW_LO);
         }
     }
     FW_KB_UPDATE_LEDS_STOCK(kb, a1, a2);
@@ -630,7 +642,7 @@ void ext_pg_update_leds(void *pg, uint32_t a1, uint32_t a2)
                     void *to = FW_TRACK_OBJ(ps, trk);
                     for (t = 0; t < 16; t++) {
                         if (FW_STEP_HAS_TRIG(to, (page << 4) + t))
-                            FW_LED_SET(mgr, FW_TRIG_TO_LED(t), 2, PAL_GRN_HI);
+                            FW_LED_SET(mgr, FW_TRIG_TO_LED(t), 2, PAL_YLW_HI);
                     }
                 }
             }

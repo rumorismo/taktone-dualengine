@@ -98,6 +98,7 @@ extern uint8_t g_pa_over[8];
 extern uint8_t g_plfo[8][2][8];
 extern int  mg_in_mute(void);
 extern uint16_t mg_get_mutes(void);
+extern void mg_toggle_mute(uint8_t trk);
 extern const char *poly_trk_tag3(uint8_t trk);
 extern void rack_leds_mashup(uint8_t on, uint16_t held); /* mute_groups.c purple trig-key renderer */
 
@@ -278,14 +279,16 @@ static uint8_t g_pg_led_saved[5];
 static uint8_t g_fx_last_knob = 0xFFu, g_fx_last_knob_ttl;
 static uint8_t g_fs_mounted, g_save_failed;
 static uint8_t g_resync_plg, g_resync_param, g_resync_active, g_seen_cpu2_ready;
-static char g_trk_names[16][6];
-static uint8_t g_ren_trk, g_ren_pool, g_ren_len, g_ren_swallow;
+char g_trk_names[16][6];
+static uint8_t g_ren_trk, g_ren_pool, g_ren_swallow, g_ren_auto_seq;
 static uint8_t g_prev_trk = 0xFFu, g_flash_ttl, g_flash_trk;
-static char g_ren_buf[6];
-static uint16_t g_ren_trig_held;
+static uint16_t g_mix_trig_held;
 
-static const char g_ren_words[12][5] = {
-    "KICK","SNAR","CLAP","OHAT","PERC","RIM","TOM","LOOP","BASS","LEAD","PAD","FX"
+static const char g_ren_words[16][5] = {
+    "KICK","SNAR","CLAP","OHAT",
+    "CHAT","PERC","RIM","TOM",
+    "LOOP","STAB","SUB","BASS",
+    "LEAD","PAD","FX","AUTO"
 };
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -504,8 +507,8 @@ static void update_leds(void)
                 uint8_t sh = (uint8_t)((led & 3u) * 2u);
                 uint8_t sel = TAKTONE_SEL_STATE[grp];
                 uint8_t cur = (uint8_t)((sel >> sh) & 3u);
-                if (cur > 1u) {
-                    sel = (uint8_t)((sel & ~(3u << sh)) | (1u << sh));
+                if (cur > 0u) {
+                    sel = (uint8_t)(sel & ~(3u << sh));
                     TAKTONE_SEL_STATE[grp] = sel;
                     FW_SEL_EMIT(grp, sel);
                 }
@@ -662,6 +665,23 @@ static uint8_t fx_a_param(uint8_t pid, uint8_t halo_mc, int i)
     return (uint8_t)i;
 }
 
+static int fx_has_hold(uint8_t pid)
+{
+    return (pid == FX_HALO || pid == FX_SWARM || pid == FX_TIDE ||
+            pid == FX_TRIAD || pid == FX_REEL || pid == FX_HOARD);
+}
+
+static const char *rack_d_lbl(uint8_t pid)
+{
+    if (fx_has_hold(pid))      return "FRZ";
+    if (pid == FX_TONEFX)      return "LIM";
+    if (pid == FX_PRISM)       return "COLR";
+    if (pid == FX_DJFILTER)    return "SWP";
+    if (pid == FX_GEQ)         return "HP";
+    if (pid == FX_SONIC_MAX)   return "PROC";
+    return "-";
+}
+
 static void draw_view_rack(void *bmp)
 {
     static const char *const rl[8] = { "FX","MIX","MODE","FRZ","1-8","9-16","IN","OUT" };
@@ -676,6 +696,7 @@ static void draw_view_rack(void *bmp)
     char vals[8][10];
     const char *vptrs[8];
     char rib[24];
+    const char *d_lbl = rack_d_lbl(spid);
 
     for (i = 0; i < 8; i++) {
         char *vb = vals[i];
@@ -691,7 +712,15 @@ static void draw_view_rack(void *bmp)
             break;
         }
         case 2: vs = (h->slot_flags[s] & SL_F_PARALLEL) ? "PAR" : "SER"; break;
-        case 3: vs = (h->slot_flags[s] & SL_F_HOLD) ? "ON" : "OFF"; break;
+        case 3:
+            if (fx_has_hold(spid))         vs = (h->slot_flags[s] & SL_F_HOLD) ? "ON" : "OFF";
+            else if (spid == FX_TONEFX)    vs = (h->flags & RK_F_LIM_EN) ? "ON" : "OFF";
+            else if (spid == FX_PRISM)     fmt_mix_num(g_plg_params[FX_PRISM][4], vb);
+            else if (spid == FX_DJFILTER)  fmt_mix_s((int)g_plg_params[FX_DJFILTER][0] - 64, vb);
+            else if (spid == FX_GEQ)       fmt_mix_num(g_plg_params[FX_GEQ][0], vb);
+            else if (spid == FX_SONIC_MAX) fmt_mix_num(g_plg_params[FX_SONIC_MAX][0], vb);
+            else                           vs = "-";
+            break;
         case 4: /* E: FX send bus 1-8   */
         case 5: /* F: FX send bus 9-16  */
         case 6: {
@@ -715,7 +744,7 @@ static void draw_view_rack(void *bmp)
     }
 
     if (g_fx_last_knob < 8u && !g_save_failed) {
-        fmt_ribbon_kv(rib, rl[g_fx_last_knob], vptrs[g_fx_last_knob]);
+        fmt_ribbon_kv(rib, g_fx_last_knob == 3u ? d_lbl : rl[g_fx_last_knob], vptrs[g_fx_last_knob]);
         ui_header_vu(bmp, rib, 0, 0, -1, -1, 0, 0);
     } else {
         ui_header_vu(bmp, g_save_failed ? "SAVE ERR" : "FX RACK", 1,
@@ -758,7 +787,7 @@ static void draw_view_rack(void *bmp)
     for (i = 0; i < 8; i++) {
         int x = (i & 3) * 32, y = (i < 4) ? 16 : 0;
         if ((i & 3) < 3) fw_fillrect(bmp, x + 31, y + 2, x + 31, y + 12, 1);
-        ui_text_fit_center(bmp, x + 1, x + 29, y + 8, rl[i]);
+        ui_text_fit_center(bmp, x + 1, x + 29, y + 8, i == 3 ? d_lbl : rl[i]);
         ui_text_fit_center(bmp, x + 1, x + 29, y + 2, vptrs[i]);
         if (g_fx_last_knob == (uint8_t)i) fw_fillrect(bmp, x + 1, y + 1, x + 29, y + 7, -1);
     }
@@ -1092,7 +1121,19 @@ static void handle_rack_enc(int k, int d)
     }
     case 2: h->slot_mix[s] = (uint8_t)clampi((int)h->slot_mix[s] + d, 0, 127); break;
     case 3: if (d > 0) h->slot_flags[s] |= SL_F_PARALLEL; else h->slot_flags[s] &= (uint8_t)~SL_F_PARALLEL; break;
-    case 4: if (d > 0) h->slot_flags[s] |= SL_F_HOLD;     else h->slot_flags[s] &= (uint8_t)~SL_F_HOLD;     break;
+    case 4: {
+        uint8_t spid = h->slot_fx[s];
+        if (fx_has_hold(spid)) {
+            if (d > 0) h->slot_flags[s] |= SL_F_HOLD; else h->slot_flags[s] &= (uint8_t)~SL_F_HOLD;
+        } else if (spid == FX_TONEFX) {
+            if (d > 0) h->flags |= RK_F_LIM_EN; else h->flags &= (uint8_t)~RK_F_LIM_EN;
+        } else if (spid == FX_PRISM) {
+            emit_fx_param(FX_PRISM, 4, (uint8_t)clampi((int)g_plg_params[FX_PRISM][4] + d, 0, 127));
+        } else if (spid == FX_DJFILTER || spid == FX_GEQ || spid == FX_SONIC_MAX) {
+            emit_fx_param(spid, 0, (uint8_t)clampi((int)g_plg_params[spid][0] + d, 0, 127));
+        }
+        break;
+    }
     /* Row 2 = real FX bus sends (E:1-8, F:9-16, G:IN) + H:OUT boost.
      * Continuous accel like MIX/WET, clamped 0..127; audio.c snapshots these
      * per block into SH_OFF_BUS_SEND and C2R8 persistence saves them. */
@@ -1290,6 +1331,9 @@ struct pat_file_hdr {
 };
 
 static struct pat_state g_pat_bank[128];
+static struct pat_state g_pat_clip;
+static struct pat_state g_pat_undo;
+static uint8_t g_pat_clip_valid, g_pat_undo_valid, g_pat_undo_pat;
 static uint8_t g_pat_used[128];
 static uint8_t g_cur_pat;
 static uint8_t g_pat_seen;
@@ -1380,6 +1424,46 @@ static void pat_reset_defaults(void)
         uint8_t *d = (uint8_t *)&g_trk_names[0][0];
         uint32_t j;
         for (j = 0; j < sizeof(g_trk_names); j++) d[j] = 0u;
+    }
+}
+
+/* Called from native_cp.S MainScreenView pattern COPY/PASTE/UNDO hooks (actions 10..13) */
+void ext_pat_cp(uint32_t action, int32_t pat_idx)
+{
+    uint8_t p;
+    if (!g_host || !g_host->fx_hdr || pat_idx < 0 || pat_idx >= 128) return;
+    p = (uint8_t)pat_idx;
+    if (action == 10u) {
+        if (p == g_cur_pat) { pat_capture(&g_pat_clip); g_pat_clip_valid = 1u; }
+        else if (g_pat_used[p]) { copy_bytes(&g_pat_clip, &g_pat_bank[p], sizeof(g_pat_clip)); g_pat_clip_valid = 1u; }
+        else g_pat_clip_valid = 0u;
+    } else if (action == 11u) {
+        if (p == g_cur_pat) { pat_capture(&g_pat_undo); g_pat_undo_valid = 1u; }
+        else if (g_pat_used[p]) { copy_bytes(&g_pat_undo, &g_pat_bank[p], sizeof(g_pat_undo)); g_pat_undo_valid = 1u; }
+        else g_pat_undo_valid = 0u;
+        g_pat_undo_pat = p;
+    } else if (action == 12u) {
+        if (g_pat_clip_valid) {
+            copy_bytes(&g_pat_bank[p], &g_pat_clip, sizeof(g_pat_clip));
+            g_pat_used[p] = 1u;
+            if (p == g_cur_pat) {
+                pat_apply(&g_pat_bank[p]);
+                poly_ui_resync(); start_full_resync(); arp_ui_resync_start(); g_ui_dirty = 1u;
+            }
+        }
+    } else if (action == 13u && g_pat_undo_pat == p) {
+        if (g_pat_undo_valid) {
+            copy_bytes(&g_pat_bank[p], &g_pat_undo, sizeof(g_pat_undo));
+            g_pat_used[p] = 1u;
+            if (p == g_cur_pat) pat_apply(&g_pat_bank[p]);
+        } else {
+            g_pat_used[p] = 0u;
+            if (p == g_cur_pat) pat_reset_defaults();
+        }
+        if (p == g_cur_pat) {
+            poly_ui_resync(); start_full_resync(); arp_ui_resync_start(); g_ui_dirty = 1u;
+        }
+        g_pat_undo_valid = 0u;
     }
 }
 
@@ -1670,34 +1754,29 @@ static void draw_view_mixer(void *bmp, int page2)
     }
 }
 
-static void ren_copy_word(const char *s)
+static void ren_gen_auto(uint8_t trk, char out[6])
 {
-    uint8_t i = 0;
-    while (s[i] && i < 5u) { g_ren_buf[i] = s[i]; i++; }
-    g_ren_buf[i] = 0;
-    g_ren_len = i;
+    const char *tg = poly_trk_tag3(trk);
+    int i = 0;
+    while (tg[i] && i < 4) { out[i] = tg[i]; i++; }
+    if (i < 5) out[i++] = (char)('1' + (g_ren_auto_seq++ & 3u));
+    out[i] = 0;
 }
 
 static void __attribute__((noinline)) draw_view_rename(void *bmp)
 {
-    char disp[8];
     int i, r, c;
-    fw_textf(bmp, fw_font5, 3, 57, 120, "RENAME TRACK %d", (int)g_ren_trk + 1);
+    fw_textf(bmp, fw_font5, 3, 57, 120, "NAME TRK %d  F+T:MUTE", (int)g_ren_trk + 1);
     fw_fillrect(bmp, 0, 56, 127, 63, -1);
-    for (i = 0; i < (int)g_ren_len; i++) disp[i] = g_ren_buf[i];
-    if (g_ren_len < 5u) disp[i++] = '_';
-    disp[i] = 0;
-    fw_framerect(bmp, 16, 38, 111, 53, 1);
-    ui_draw_text2x_center(bmp, 18, 109, 41, disp);
-    for (i = 0; i < 12; i++) {
+    for (i = 0; i < 16; i++) {
         r = i >> 2;
         c = i & 3;
-        int x0 = 4 + c * 30, y0 = 28 - r * 8;
-        fw_framerect(bmp, x0, y0, x0 + 28, y0 + 6, 1);
-        ui_text_fit_center(bmp, x0 + 1, x0 + 27, y0 + 1, g_ren_words[i]);
-        if (i == (int)g_ren_pool) fw_fillrect(bmp, x0 + 1, y0 + 1, x0 + 27, y0 + 5, -1);
+        int x0 = 4 + c * 30, y0 = 42 - r * 11;
+        fw_framerect(bmp, x0, y0, x0 + 28, y0 + 9, 1);
+        ui_text_fit_center(bmp, x0 + 1, x0 + 27, y0 + 2, g_ren_words[i]);
+        if (i == (int)g_ren_pool) fw_fillrect(bmp, x0 + 1, y0 + 1, x0 + 27, y0 + 8, -1);
     }
-    ui_text_fit_center(bmp, 0, 127, 2, "1-16:A-P F+1-10:Q-Z F16:BS");
+    ui_text_fit_center(bmp, 0, 127, 1, "ARROWS:PICK YES:SET NO:EXIT");
 }
 
 void ext_ui_tick(void *ctrl)
@@ -1740,7 +1819,7 @@ void ext_ui_tick(void *ctrl)
                 g_prev_trk = (uint8_t)at;
                 if (g_view == 0u && g_trk_names[at][0]) {
                     g_flash_trk = (uint8_t)at;
-                    g_flash_ttl = 14u;
+                    g_flash_ttl = 7u; /* crisp ~0.22s track-switch flash */
                     g_ui_dirty = 1u;
                 }
             }
@@ -1790,8 +1869,8 @@ int32_t ext_ui_key(void *brain, void *event)
     if (down && g_flash_ttl > 0u) { g_flash_ttl = 0u; g_ui_dirty = 1u; }
     if (kid >= KEY_TRIG1 && kid < KEY_TRIG1 + 16) {
         uint16_t bit = (uint16_t)(1u << (kid - KEY_TRIG1));
-        if (g_ren_trig_held & bit) {
-            if (!down) g_ren_trig_held &= (uint16_t)~bit;
+        if (g_mix_trig_held & bit) {
+            if (!down) g_mix_trig_held &= (uint16_t)~bit;
             return 1;
         }
         if (g_mash_held & bit) {
@@ -1815,10 +1894,9 @@ int32_t ext_ui_key(void *brain, void *event)
         if (FW_IS_KEY_DOWN(KEY_TRK) && !g_kb_open && !mg_in_mute()) {
             int32_t at = (*(volatile int32_t *)0x4197c6b4u);
             g_ren_trk = (uint8_t)clampi((int)at, 0, 15);
-            ren_copy_word(g_trk_names[g_ren_trk]);
             g_ren_pool = 0u;
-            for (int wi = 0; wi < 12; wi++)
-                if (eq_str(g_ren_buf, g_ren_words[wi])) { g_ren_pool = (uint8_t)wi; break; }
+            for (int wi = 0; wi < 15; wi++)
+                if (eq_str(g_trk_names[g_ren_trk], g_ren_words[wi])) { g_ren_pool = (uint8_t)wi; break; }
             g_ren_swallow = 1u;
             g_view = 8u;
             g_ui_dirty = 1u;
@@ -1943,37 +2021,33 @@ int32_t ext_ui_key(void *brain, void *event)
     if (g_view == 8u) {
         if (kid == KEY_NO) { g_view = 0u; g_ui_dirty = 1u; return 1; }
         if (kid == KEY_YES) {
-            int j;
-            for (j = 0; j < 5; j++) g_trk_names[g_ren_trk][j] = (j < (int)g_ren_len) ? g_ren_buf[j] : 0;
-            g_trk_names[g_ren_trk][5] = 0;
+            if (g_ren_pool == 15u) {
+                ren_gen_auto(g_ren_trk, g_trk_names[g_ren_trk]);
+            } else {
+                const char *w = g_ren_words[g_ren_pool];
+                int j = 0;
+                while (w[j] && j < 5) { g_trk_names[g_ren_trk][j] = w[j]; j++; }
+                g_trk_names[g_ren_trk][j] = 0;
+            }
             g_pat_used[g_cur_pat & 127u] = 1u;
             g_flash_trk = g_ren_trk;
-            g_flash_ttl = g_ren_len ? 14u : 0u;
+            g_flash_ttl = 7u;
             g_view = 0u;
             g_ui_dirty = 1u;
             return 1;
         }
         if (kid == KEY_LEFT || kid == KEY_RIGHT) {
-            g_ren_pool = (uint8_t)((g_ren_pool + (kid == KEY_LEFT ? 11u : 1u)) % 12u);
-            ren_copy_word(g_ren_words[g_ren_pool]);
+            g_ren_pool = (uint8_t)((g_ren_pool + (kid == KEY_LEFT ? 15u : 1u)) & 15u);
             g_ui_dirty = 1u; return 1;
         }
         if (kid == KEY_UP || kid == KEY_DOWN) {
-            g_ren_pool = (uint8_t)((g_ren_pool + (kid == KEY_UP ? 8u : 4u)) % 12u);
-            ren_copy_word(g_ren_words[g_ren_pool]);
+            g_ren_pool = (uint8_t)((g_ren_pool + (kid == KEY_UP ? 12u : 4u)) & 15u);
             g_ui_dirty = 1u; return 1;
         }
-        if (kid >= KEY_TRIG1 && kid < KEY_TRIG1 + 16 && !(flags & KF_REPEAT)) {
+        if (func && kid >= KEY_TRIG1 && kid < KEY_TRIG1 + 16 && !(flags & KF_REPEAT)) {
             int ti = kid - KEY_TRIG1;
-            g_ren_trig_held |= (uint16_t)(1u << ti);
-            if (func) {
-                if (ti < 10 && g_ren_len < 5u) { g_ren_buf[g_ren_len++] = (char)('Q' + ti); g_ren_buf[g_ren_len] = 0; }
-                else if (ti == 14) { g_ren_len = 0u; g_ren_buf[0] = 0; }
-                else if (ti == 15 && g_ren_len > 0u) { g_ren_buf[--g_ren_len] = 0; }
-            } else if (g_ren_len < 5u) {
-                g_ren_buf[g_ren_len++] = (char)('A' + ti);
-                g_ren_buf[g_ren_len] = 0;
-            }
+            g_mix_trig_held |= (uint16_t)(1u << ti);
+            mg_toggle_mute((uint8_t)ti);
             g_ui_dirty = 1u; return 1;
         }
         return 1;
@@ -1983,6 +2057,13 @@ int32_t ext_ui_key(void *brain, void *event)
         if (kid == KEY_LEFT || kid == KEY_RIGHT || kid == KEY_UP || kid == KEY_DOWN) {
             g_view = (uint8_t)(g_view == 5u ? 6u : 5u);
             g_fx_last_knob = 0xFFu;
+            g_ui_dirty = 1u;
+            return 1;
+        }
+        if (func && kid >= KEY_TRIG1 && kid < KEY_TRIG1 + 16 && !(flags & KF_REPEAT)) {
+            int ti = kid - KEY_TRIG1;
+            g_mix_trig_held |= (uint16_t)(1u << ti);
+            mg_toggle_mute((uint8_t)ti);
             g_ui_dirty = 1u;
             return 1;
         }
@@ -2063,6 +2144,23 @@ int32_t ext_ui_enc(void *brain, void *event)
     knob   = *(int32_t *)((char *)event + 12);
     raw    = *(int32_t *)((char *)event + 16);
     pushed = (*(const uint8_t *)((const char *)event + 20)) != 0;
+    /* LEVEL/DATA knob (ev+12 == 0 or 9) always adjusts active track volume across ALL custom views! */
+    if (knob == 0 || knob == 9) {
+        int32_t at = (*(volatile int32_t *)0x4197c6b4u);
+        d = ui_enc_step(&g_enc_st[0], raw, pushed, 4, 1);
+        if (d != 0 && at >= 0 && at < 16) {
+            if (at < 8) {
+                void *proj = FW_GET_PROJECT();
+                void *set  = proj ? FW_GET_SETTINGS(proj) : 0;
+                if (set) FW_SET_TRK_LVL(set, at, clampi((int)(FW_GET_TRK_LVL(set, at) >> 8) + d, 0, 127) << 8);
+            } else {
+                uint8_t mt = (uint8_t)(at - 8);
+                poly_ui_set_vol(mt, (uint8_t)clampi((int)poly_ui_get_vol(mt) + d, 0, 127));
+            }
+            g_ui_dirty = 1u;
+        }
+        return 1;
+    }
     if (knob < 1 || knob > 8) return 0;
     if (g_view == 4u) {
         arp_ui_enc(brain, event);

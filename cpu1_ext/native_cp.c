@@ -6,13 +6,15 @@ extern uint8_t g_px_eng[8];
 extern uint8_t g_pf[8][4];
 extern uint8_t g_pa_over[8];
 extern uint8_t g_plfo[8][2][8];
+extern char g_trk_names[16][6];
+extern void ext_pat_cp(uint32_t action, int32_t pat_idx);
 
 #define ACTIVE_TRACK (*(volatile int32_t *)0x4197c6b4u)
 #define CLIPBOARD    (*(volatile uint32_t *)0x421fab30u)
 #define MIDI_VTABLE  0x4017e9a0u
 #define MIDI_RTTI    0x4017e930u
 
-static uint8_t primary[37], pending[37], undo_image[37];
+static uint8_t primary[43], pending[43], undo_image[43];
 static uint8_t primary_valid, pending_valid, undo_valid, undo_track, undo_op;
 static uint32_t primary_object;
 
@@ -31,6 +33,7 @@ static void pack(uint8_t *p, uint8_t t)
     p[n++] = g_pa_over[t];
     for (i = 0; i < 2; ++i)
         for (unsigned j = 0; j < 8; ++j) p[n++] = g_plfo[t][i][j];
+    for (i = 0; i < 6; ++i) p[n++] = (uint8_t)g_trk_names[8u + t][i];
 }
 
 static void unpack(const uint8_t *p, uint8_t t)
@@ -42,6 +45,8 @@ static void unpack(const uint8_t *p, uint8_t t)
     g_pa_over[t] = p[n++];
     for (i = 0; i < 2; ++i)
         for (unsigned j = 0; j < 8; ++j) g_plfo[t][i][j] = p[n++];
+    for (i = 0; i < 6; ++i) g_trk_names[8u + t][i] = (char)p[n++];
+    g_trk_names[8u + t][5] = 0;
 }
 
 static uint32_t midi_primary(void)
@@ -55,11 +60,15 @@ static uint32_t midi_primary(void)
     return obj;
 }
 
-/* action 8/9 stages preimage; 0 copy, 1 clear, 2 paste, 3/4 native undo. */
+/* action 8/9 stages preimage; 0 copy, 1 clear, 2 paste, 3/4 native undo, 10..13 pattern cp. */
 void ext_native_cp(uint32_t action, uint32_t ref, uint32_t record_undo)
 {
     int t = track_index();
     uint32_t obj;
+    if (action >= 10u) {
+        ext_pat_cp(action, (int32_t)ref);
+        return;
+    }
     (void)ref; /* These callsites are TrackSelectionView's MIDI-settings dispatch. */
     if (action == 5u) {
         if (!record_undo) primary_valid = 0;
@@ -82,7 +91,7 @@ void ext_native_cp(uint32_t action, uint32_t ref, uint32_t record_undo)
         primary_valid = 1;
     } else if (action == 1u || action == 2u) {
         if (record_undo && pending_valid) {
-            for (unsigned i = 0; i < 37; ++i) undo_image[i] = pending[i];
+            for (unsigned i = 0; i < 43; ++i) undo_image[i] = pending[i];
             undo_track = (uint8_t)t;
             undo_op = (uint8_t)action;
             undo_valid = 1;
@@ -105,6 +114,7 @@ void ext_native_cp(uint32_t action, uint32_t ref, uint32_t record_undo)
                 g_plfo[t][l][4] = 0;  g_plfo[t][l][5] = 0;
                 g_plfo[t][l][6] = 0;  g_plfo[t][l][7] = 64;
             }
+            for (unsigned i = 0; i < 6; ++i) g_trk_names[8u + t][i] = 0;
         }
     } else if ((action == 3u || action == 4u) && undo_valid &&
                undo_track == (uint8_t)t &&

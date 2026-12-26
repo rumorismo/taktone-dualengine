@@ -121,6 +121,24 @@
       "stock": "2f0b2f0a246f000c",
       "op": "jmp",
       "target": "rack_midi_cp_setter"
+    },
+    {
+      "addr": "0x4002c162",
+      "stock": "4eb94001a484",
+      "op": "jsr",
+      "target": "rack_pat_cp_copy"
+    },
+    {
+      "addr": "0x4002c1a6",
+      "stock": "4eb940017fb8",
+      "op": "jsr",
+      "target": "rack_pat_cp_undo_paste"
+    },
+    {
+      "addr": "0x4002c1c4",
+      "stock": "4eb940017de4",
+      "op": "jsr",
+      "target": "rack_pat_cp_paste"
     }
   ],
   "machines": [
