@@ -1,0 +1,124 @@
+{
+  "id": "cpu2-rack",
+  "version": "2.4",
+  "title": "CPU2 16-Track Poly-Synth + 16-Step ARP + 4-Slot FX Rack + Mute Groups",
+  "description": "12 synths + Tracks 9-16 8-voice polyphonic CPU 2 synths (SVF + AMP+ ADSR + live curves) + Digitone-style 16-step CPU 2 Poly ARP + unified MIDI Loopback + generic 4-slot concurrent stereo FX rack + T1-T4 stackable Mute Groups (G1-G4). UI/assets in DDR2 @ 0x43700000.",
+  "category": "Machines",
+  "author": "custom",
+  "license": "GPL-2.0-or-later",
+  "device": "digitakt-mk1",
+  "os": "1.54",
+  "converter": "taktone",
+  "requires": ["core", "machine-pages", "taktone-scenes", "seq-events"],
+  "resources": {
+    "names": ["cpu2", "settings:MIDI LOOPBACK"]
+  },
+  "ext_payload": "out/ext_payload.bin",
+  "cflags": ["-I../common", "-Os", "-fno-tree-loop-distribute-patterns"],
+  "sources": [
+    "boot_ext.s",
+    "driver.s",
+    "midi_router.s",
+    "midi_router.c",
+    "audio.c",
+    "machines_stub.c",
+    "ui_stub.c"
+  ],
+  "sites": [
+    {
+      "addr": "0x400004b2",
+      "stock": "4feffff048d700f0",
+      "op": "jmp",
+      "target": "tkdn6_bss_boot"
+    },
+    {
+      "addr": "0x40184114",
+      "stock": "40036078",
+      "op": "ptr",
+      "target": "rack_qm_update_leds"
+    },
+    {
+      "addr": "0x40184188",
+      "stock": "400362aa",
+      "op": "ptr",
+      "target": "rack_qm_update_leds_thunk"
+    },
+    {
+      "addr": "0x40182494",
+      "stock": "4002949c",
+      "op": "ptr",
+      "target": "rack_kb_update_leds"
+    },
+    {
+      "addr": "0x40182508",
+      "stock": "4002986c",
+      "op": "ptr",
+      "target": "rack_kb_update_leds_thunk"
+    },
+    {
+      "addr": "0x40183f5c",
+      "stock": "40035734",
+      "op": "ptr",
+      "target": "rack_pg_update_leds"
+    },
+    {
+      "addr": "0x40183fd0",
+      "stock": "40035c8a",
+      "op": "ptr",
+      "target": "rack_pg_update_leds_thunk"
+    },
+    {
+      "addr": "0x40071f76",
+      "stock": "4e934fef0020",
+      "op": "jsr",
+      "target": "rack_presum_hook"
+    },
+    {
+      "addr": "0x400e0dac",
+      "stock": "73b9421b6a21",
+      "op": "jsr",
+      "target": "router_out_cc"
+    },
+    {
+      "addr": "0x400e1002",
+      "stock": "73b9421b6620",
+      "op": "jsr",
+      "target": "router_out_note"
+    }
+  ],
+  "machines": [
+    { "id": 7,  "descriptor": "mach_sophie" },
+    { "id": 20, "descriptor": "mach_msin" },
+    { "id": 21, "descriptor": "mach_mnoi" },
+    { "id": 22, "descriptor": "mach_msaw" },
+    { "id": 23, "descriptor": "mach_mpls" },
+    { "id": 24, "descriptor": "mach_mens" },
+    { "id": 25, "descriptor": "mach_mvo" },
+    { "id": 26, "descriptor": "mach_psin" },
+    { "id": 27, "descriptor": "mach_macro" },
+    { "id": 28, "descriptor": "mach_chrd" },
+    { "id": 29, "descriptor": "mach_101" },
+    { "id": 69, "descriptor": "mach_ob1" },
+    { "id": 8,  "descriptor": "mach_string" },
+    { "id": 9,  "descriptor": "mach_dtfm" },
+    { "id": 33, "descriptor": "mach_dwav" },
+    { "id": 34, "descriptor": "mach_zibn" },
+    { "id": 35, "descriptor": "mach_undr" },
+    { "id": 36, "descriptor": "mach_vlns" },
+    { "id": 90, "descriptor": "mach_lyra" }
+  ],
+  "subscribe": [
+    { "event": "ev_tick",           "fn": "rack_poll",          "order": 90 },
+    { "event": "ev_tick",           "fn": "rack_ui_tick",       "order": 92 },
+    { "event": "ev_render_voices",  "fn": "rack_render_voices", "order": 20 },
+    { "event": "ev_render_master",  "fn": "rack_render_master", "order": 50 },
+    { "event": "ev_render_out",     "fn": "router_flush",       "order": 50 },
+    { "event": "ev_settings",       "fn": "router_settings",    "order": 50 },
+    { "event": "ev_key",            "fn": "rack_fx_key",        "order": 30 },
+    { "event": "ev_enc",            "fn": "rack_fx_enc",        "order": 30 },
+    { "event": "ev_draw",           "fn": "rack_fx_draw",       "order": 90 },
+    { "event": "ev_fs_ready",       "fn": "rack_fs_ready",      "order": 50 },
+    { "event": "ev_project_saved",  "fn": "rack_proj_saved",    "order": 50 },
+    { "event": "ev_project_loaded", "fn": "rack_proj_loaded",   "order": 50 }
+  ]
+}

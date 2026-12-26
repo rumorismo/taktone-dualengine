@@ -1,0 +1,21 @@
+﻿# Build outputs and local/private inputs
+build/
+build_bus/
+__pycache__/
+.pytest_cache/
+.venv/
+.env
+.env.*
+*.syx
+*.elemod
+*.bin
+*.elf
+*.o
+*.obj
+*.exe
+*.dll
+*.so
+*.a
+*.py[cod]
+*.map
+*.lst

@@ -1,0 +1,7 @@
+﻿# License and notices
+
+This project is multi-license at the file/component level. **Do not infer that every file is under one blanket license.** Follow each file's `SPDX-License-Identifier` and retain upstream notices. Project-authored files without a more specific notice are intended to use `GPL-2.0-or-later`; MIT-identified files remain MIT and their notices must remain intact. Third-party components and generated tables retain their own terms and attribution as listed in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
+
+The full GPL-2.0-or-later text is available at <https://www.gnu.org/licenses/old-licenses/gpl-2.0.html>. Where a file is marked `MIT`, use the MIT text included with that component or the standard MIT license; do not replace its notice with this repository-level summary.
+
+**Attribution note:** DIGIWAVE tables JX1–JX4 originate from a Jomox Alphabase wave file and are distributed by upstream `digiwave`; the project owner approved their retention in this repository on 2026-12-26. See [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md). This project-level note does not claim to grant a separate Jomox license.
