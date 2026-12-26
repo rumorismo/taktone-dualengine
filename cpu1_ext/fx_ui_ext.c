@@ -105,6 +105,9 @@ struct arp_ui_trk {
 };
 extern struct arp_ui_trk g_arp_ui[8];
 extern void arp_ui_init(const struct ext_host_api *api);
+extern void arp_ui_reset_defaults(void);
+extern void arp_ui_export_vel(uint8_t out_packed[32]);
+extern void arp_ui_import_vel(const uint8_t in_packed[32]);
 extern void arp_ui_resync_start(void);
 extern void arp_ui_tick(void);
 extern int  arp_ui_is_on_active_trk(void);
@@ -112,6 +115,8 @@ extern void arp_ui_open(void);
 extern int  arp_ui_key(void *brain, void *event);
 extern int  arp_ui_enc(void *brain, void *event);
 extern void arp_ui_draw(void *bmp);
+extern void poly_keyscale_t18_export(uint8_t out[72]);
+extern void poly_keyscale_t18_import(const uint8_t in[72]);
 
 /* core 4.5 ekFS routines declared in core3.h (struct fw_fs_file) and resolved via ext.ld */
 
@@ -1241,6 +1246,144 @@ void ext_fs_ready(int32_t mounted)
     if (g_fs_mounted) fw_fs_mkdir("/mods");
 }
 
+/* ---- 128-Pattern RAM Bank (DDR2 BSS, 0 B top-RAM!) + /mods/c2p_XXX.bin ---- */
+#define PAT_MAGIC     0x43325031u /* C2P1 */
+#define PAT_SC_PTR    (*(volatile int32_t *)0x431b800cu)
+
+struct pat_state {
+    struct rack_fx_hdr hdr;
+    uint8_t            global_byp;
+    uint8_t            sel_slot;
+    uint8_t            bus_send[4];
+    uint16_t           mg_masks[4];
+    uint8_t            params[FX_COUNT][FX_PARAMS_PER_PLUGIN];
+    struct arp_ui_trk  arp[8];
+    uint8_t            arp_vel[32];
+    uint8_t            px[8][15];
+    uint8_t            pxe[8];
+    uint8_t            pf[8][4];
+    uint8_t            pa_over[8];
+    uint8_t            plfo[8][2][8];
+    uint8_t            ks_t916[132];
+    uint8_t            ks_t18[72];
+};
+
+struct pat_file_hdr {
+    uint32_t magic;
+    uint32_t checksum;
+    uint16_t count;
+    uint16_t rec_bytes;
+};
+
+static struct pat_state g_pat_bank[128];
+static uint8_t g_pat_used[128];
+static uint8_t g_cur_pat;
+static uint8_t g_pat_seen;
+
+static void mk_pat_path(char *out, int32_t slot)
+{
+    static const char pfx[] = "/mods/c2p_";
+    int i = 0, s = slot < 0 ? 0 : (slot > 999 ? 999 : (int)slot);
+    while (pfx[i]) { out[i] = pfx[i]; i++; }
+    out[i++] = (char)('0' + (s / 100) % 10);
+    out[i++] = (char)('0' + (s / 10)  % 10);
+    out[i++] = (char)('0' + (s % 10));
+    out[i++] = '.'; out[i++] = 'b'; out[i++] = 'i'; out[i++] = 'n'; out[i] = 0;
+}
+
+static void pat_capture(struct pat_state *p)
+{
+    uint32_t i;
+    uint8_t *d = (uint8_t *)&p->hdr, *s = (uint8_t *)g_host->fx_hdr;
+    for (i = 0; i < sizeof(p->hdr); i++) d[i] = s[i];
+    p->hdr.flags &= (uint8_t)~RK_F_MASHUP;
+    p->hdr.mash_keys = 0u;
+    p->global_byp = *g_host->fx_global_byp;
+    p->sel_slot   = g_sel_slot;
+    for (i = 0; i < 4u; i++) { p->bus_send[i] = g_host->fx_bus_send[i]; p->mg_masks[i] = g_mg_masks[i]; }
+    d = &p->params[0][0]; s = &g_plg_params[0][0];
+    for (i = 0; i < sizeof(p->params); i++) d[i] = s[i];
+    d = (uint8_t *)&p->arp[0]; s = (uint8_t *)&g_arp_ui[0];
+    for (i = 0; i < sizeof(p->arp); i++) d[i] = s[i];
+    arp_ui_export_vel(p->arp_vel);
+    for (i = 0; i < 8u; i++) {
+        uint32_t j;
+        for (j = 0; j < 15u; j++) p->px[i][j] = g_px[i][j];
+        p->pxe[i] = g_px_eng[i];
+        for (j = 0; j < 4u; j++) p->pf[i][j] = g_pf[i][j];
+        p->pa_over[i] = g_pa_over[i];
+    }
+    d = &p->plfo[0][0][0]; s = &g_plfo[0][0][0];
+    for (i = 0; i < sizeof(p->plfo); i++) d[i] = s[i];
+    poly_keyscale_export(p->ks_t916, sizeof(p->ks_t916));
+    poly_keyscale_t18_export(p->ks_t18);
+}
+
+static void pat_apply(const struct pat_state *p)
+{
+    uint32_t i;
+    uint8_t *d = (uint8_t *)g_host->fx_hdr;
+    const uint8_t *s = (const uint8_t *)&p->hdr;
+    for (i = 0; i < sizeof(p->hdr); i++) d[i] = s[i];
+    g_host->fx_hdr->flags &= (uint8_t)~RK_F_MASHUP;
+    g_host->fx_hdr->mash_keys = 0u;
+    *g_host->fx_global_byp = p->global_byp & 1u;
+    g_sel_slot = p->sel_slot & 3u;
+    for (i = 0; i < 4u; i++) {
+        g_host->fx_bus_send[i] = p->bus_send[i] & (i == 3u ? 255u : 127u);
+        g_mg_masks[i] = p->mg_masks[i];
+    }
+    d = &g_plg_params[0][0]; s = &p->params[0][0];
+    for (i = 0; i < sizeof(p->params); i++) d[i] = s[i];
+    d = (uint8_t *)&g_arp_ui[0]; s = (const uint8_t *)&p->arp[0];
+    for (i = 0; i < sizeof(p->arp); i++) d[i] = s[i];
+    arp_ui_import_vel(p->arp_vel);
+    for (i = 0; i < 8u; i++) {
+        uint32_t j;
+        for (j = 0; j < 15u; j++) g_px[i][j] = p->px[i][j];
+        g_px_eng[i] = p->pxe[i];
+        for (j = 0; j < 4u; j++) g_pf[i][j] = p->pf[i][j];
+        g_pa_over[i] = p->pa_over[i];
+    }
+    d = &g_plfo[0][0][0]; s = &p->plfo[0][0][0];
+    for (i = 0; i < sizeof(p->plfo); i++) d[i] = s[i] & 127u;
+    if (poly_keyscale_import(p->ks_t916, sizeof(p->ks_t916)) != 0) poly_keyscale_reset();
+    poly_keyscale_t18_import(p->ks_t18);
+}
+
+static void pat_reset_defaults(void)
+{
+    int i;
+    poly_keyscale_reset();
+    poly_lfo_defaults();
+    load_default_params();
+    init_default_rack(g_host->fx_hdr);
+    arp_ui_reset_defaults();
+    for (i = 0; i < 4; i++) g_mg_masks[i] = 0u;
+    g_host->fx_bus_send[0] = 127u;
+    g_host->fx_bus_send[1] = 127u;
+    g_host->fx_bus_send[2] = 127u;
+    g_host->fx_bus_send[3] = 0u;
+    g_sel_slot = 0u;
+    *g_host->fx_global_byp = 0u;
+}
+
+static void pat_sync_active(void)
+{
+    int32_t p = PAT_SC_PTR;
+    if (!g_host || !g_host->fx_hdr || p < 0 || p >= 128) return;
+    if (!g_pat_seen) { g_pat_seen = 1u; g_cur_pat = (uint8_t)p; return; }
+    if ((uint8_t)p == g_cur_pat) return;
+    if (g_pat_used[g_cur_pat]) pat_capture(&g_pat_bank[g_cur_pat]);
+    g_cur_pat = (uint8_t)p;
+    if (g_pat_used[g_cur_pat]) pat_apply(&g_pat_bank[g_cur_pat]);
+    else                       pat_reset_defaults();
+    poly_ui_resync();
+    start_full_resync();
+    arp_ui_resync_start();
+    g_ui_dirty = 1u;
+}
+
 void ext_proj_saved(void *block, int32_t slot, int32_t ok)
 {
     static struct rack_persist_blob b;
@@ -1286,6 +1429,38 @@ void ext_proj_saved(void *block, int32_t slot, int32_t ok)
         int32_t written = fw_fs_write(&b, (uint32_t)sizeof(b), &hnd);
         fw_fs_close(&hnd);
         if (written == (int32_t)sizeof(b)) g_save_failed = 0;
+    }
+    /* Persist per-pattern bank sidecar (/mods/c2p_XXX.bin) for all edited patterns. */
+    {
+        struct pat_file_hdr ph;
+        uint32_t p, cnt = 0u, crc = 2166136261u;
+        uint8_t rec_hdr[2];
+        if (g_cur_pat < 128u) {
+            pat_capture(&g_pat_bank[g_cur_pat]);
+            g_pat_used[g_cur_pat] = 1u;
+        }
+        for (p = 0; p < 128u; p++) if (g_pat_used[p]) {
+            const uint8_t *bp = (const uint8_t *)&g_pat_bank[p];
+            uint32_t j;
+            cnt++;
+            crc ^= p; crc *= 16777619u;
+            for (j = 0; j < sizeof(struct pat_state); j++) { crc ^= bp[j]; crc *= 16777619u; }
+        }
+        ph.magic = PAT_MAGIC;
+        ph.checksum = crc;
+        ph.count = (uint16_t)cnt;
+        ph.rec_bytes = (uint16_t)sizeof(struct pat_state);
+        mk_pat_path(path, slot);
+        if (fw_fs_open(path, "w", &hnd) == 0) {
+            hnd.pos = 0u;
+            fw_fs_write(&ph, (uint32_t)sizeof(ph), &hnd);
+            for (p = 0; p < 128u; p++) if (g_pat_used[p]) {
+                rec_hdr[0] = (uint8_t)p; rec_hdr[1] = 0u;
+                fw_fs_write(rec_hdr, 2u, &hnd);
+                fw_fs_write(&g_pat_bank[p], (uint32_t)sizeof(struct pat_state), &hnd);
+            }
+            fw_fs_close(&hnd);
+        }
     }
 }
 
@@ -1363,6 +1538,50 @@ void ext_proj_loaded(int32_t slot, int32_t err)
     start_full_resync();
     arp_ui_resync_start();
     g_ui_dirty = 1u;
+    /* Load optional per-pattern sidecar (/mods/c2p_XXX.bin); legacy projects seed g_cur_pat. */
+    {
+        uint32_t p;
+        int loaded_cur = 0;
+        for (p = 0; p < 128u; p++) g_pat_used[p] = 0u;
+        mk_pat_path(path, slot);
+        if (fw_fs_open(path, "r", &hnd) == 0) {
+            struct pat_file_hdr ph;
+            hnd.pos = 0u;
+            if (fw_fs_read(&ph, (uint32_t)sizeof(ph), &hnd) == (int32_t)sizeof(ph) &&
+                ph.magic == PAT_MAGIC && ph.rec_bytes == (uint16_t)sizeof(struct pat_state) &&
+                ph.count <= 128u) {
+                uint32_t k, crc = 2166136261u;
+                for (k = 0; k < ph.count; k++) {
+                    uint8_t rec_hdr[2];
+                    uint32_t j;
+                    if (fw_fs_read(rec_hdr, 2u, &hnd) != 2) break;
+                    if (rec_hdr[0] >= 128u) break;
+                    if (fw_fs_read(&g_pat_bank[rec_hdr[0]], (uint32_t)sizeof(struct pat_state), &hnd)
+                        != (int32_t)sizeof(struct pat_state)) break;
+                    g_pat_used[rec_hdr[0]] = 1u;
+                    crc ^= rec_hdr[0]; crc *= 16777619u;
+                    {
+                        const uint8_t *bp = (const uint8_t *)&g_pat_bank[rec_hdr[0]];
+                        for (j = 0; j < sizeof(struct pat_state); j++) { crc ^= bp[j]; crc *= 16777619u; }
+                    }
+                }
+                if (crc == ph.checksum && g_cur_pat < 128u && g_pat_used[g_cur_pat]) {
+                    pat_apply(&g_pat_bank[g_cur_pat]);
+                    poly_ui_resync();
+                    start_full_resync();
+                    arp_ui_resync_start();
+                    loaded_cur = 1;
+                } else if (crc != ph.checksum) {
+                    for (p = 0; p < 128u; p++) g_pat_used[p] = 0u;
+                }
+            }
+            fw_fs_close(&hnd);
+        }
+        if (!loaded_cur && g_cur_pat < 128u) {
+            pat_capture(&g_pat_bank[g_cur_pat]);
+            g_pat_used[g_cur_pat] = 1u;
+        }
+    }
 }
 
 /* ---- Core Event Entry Points ------------------------------------------- */
@@ -1450,6 +1669,7 @@ void ext_ui_tick(void *ctrl)
     mg_tick();
     poly_ui_tick();
     arp_ui_tick();
+    pat_sync_active();
     if (g_ui_dirty || (g_view != 0 &&
         ((g_view == 1u || g_view == 4u) ? ((g_tick_cnt & 3u) == 0u) :
          (g_fx_last_knob_ttl &&
@@ -1696,7 +1916,7 @@ int32_t ext_ui_enc(void *brain, void *event)
     if (g_view == 7u) return 1;
     if (g_view == 0u) {
         int32_t r = poly_ui_enc(brain, event);
-        if (r) g_ui_dirty = 1u;
+        if (r) { g_pat_used[g_cur_pat & 127u] = 1u; g_ui_dirty = 1u; }
         return r;
     }
     knob   = *(int32_t *)((char *)event + 12);
@@ -1707,6 +1927,7 @@ int32_t ext_ui_enc(void *brain, void *event)
         arp_ui_enc(brain, event);
         g_fx_last_knob = (uint8_t)(knob - 1);
         g_fx_last_knob_ttl = 30u;
+        g_pat_used[g_cur_pat & 127u] = 1u;
         g_ui_dirty = 1u;
         update_leds();
         return 1;
@@ -1733,6 +1954,7 @@ int32_t ext_ui_enc(void *brain, void *event)
     } else if (g_view == 1u) handle_rack_enc(knob, d);
     else if (g_view == 2u)   handle_slot_enc(0, knob, d);
     else if (g_view == 3u)   handle_slot_enc(1, knob, d);
+    g_pat_used[g_cur_pat & 127u] = 1u;
     g_fx_last_knob = (uint8_t)(knob - 1);
     g_fx_last_knob_ttl = 30u;
 

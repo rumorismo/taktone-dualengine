@@ -36,6 +36,30 @@ static struct keyscale_cfg g_keyscale;
 static uint8_t g_keyscale_mt;
 static int8_t g_keyscale_shift;
 static uint8_t g_keyscale_note_map[8][128];
+volatile uint8_t g_ks_t18_targets = 0u;
+volatile int8_t  g_ks_t18_tr[8];
+
+uint8_t ks_t18_apply_note(uint8_t t, uint8_t note)
+{
+    int shift;
+    if (!g_keyscale.enabled || t >= 8u || !(g_ks_t18_targets & (1u << t)))
+        return note;
+    shift = (int)g_keyscale_shift + (int)g_ks_t18_tr[t];
+    return keyscale_note(note, shift, g_keyscale.root, g_keyscale.scale_mask);
+}
+
+void keyscale_t18_resident_set(uint8_t targets, const int8_t tr[8])
+{
+    uint32_t i;
+    g_ks_t18_targets = targets;
+    if (!tr) return;
+    for (i = 0; i < 8u; i++) {
+        int8_t v = tr[i];
+        if (v < -48) v = -48;
+        if (v >  48) v =  48;
+        g_ks_t18_tr[i] = v;
+    }
+}
 
 /* Called across the resident/ext image boundary; never retain an ext pointer. */
 void keyscale_resident_set(uint8_t source_mt, const struct keyscale_cfg *cfg)

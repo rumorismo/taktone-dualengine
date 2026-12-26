@@ -593,7 +593,7 @@ def main():
     g_picker_tab = sym["g_picker_tab"]
     g_picker_row = sym["g_picker_row"]
     g_keyscale = sym["g_keyscale"]
-    g_ks_target_sel = sym["g_ks_target_sel"]
+    g_ks_cursor = sym["g_ks_cursor"]
     g_pf = sym["g_pf"]
     g_pa_over = sym["g_pa_over"]
     lp1 = LIVE_MIDI_PARAMS + 106
@@ -607,17 +607,17 @@ def main():
     u.mem_write(g_picker_open, b"\x01")
     u.mem_write(g_picker_tab, b"\x00")
     u.mem_write(g_picker_row, b"\x01")
-    u.mem_write(g_ks_target_sel, b"\x00")
+    u.mem_write(g_ks_cursor, b"\x08")
     u.mem_write(g_keyscale + 0, b"\x01")  # enabled = 1
     u.mem_write(g_keyscale + 2, b"\x00")  # targets = 0
 
     assert key(14, 1) == 1  # KEY_UP
     assert u.mem_read(g_picker_row, 1)[0] == 0, "picker UP did not move g_picker_row to 0"
-    assert u.mem_read(g_ks_target_sel, 1)[0] == 0, "picker UP leaked to g_ks_target_sel"
+    assert u.mem_read(g_ks_cursor, 1)[0] == 8, "picker UP leaked to g_ks_cursor"
 
     assert key(15, 1) == 1  # KEY_DOWN
     assert u.mem_read(g_picker_row, 1)[0] == 1, "picker DOWN did not move g_picker_row to 1"
-    assert u.mem_read(g_ks_target_sel, 1)[0] == 0, "picker DOWN leaked to g_ks_target_sel"
+    assert u.mem_read(g_ks_cursor, 1)[0] == 8, "picker DOWN leaked to g_ks_cursor"
 
     assert key(24, 3) == 1  # FUNC + TRIG1 while picker open
     assert u.mem_read(g_keyscale + 2, 1)[0] == 0, "FUNC+TRIG1 leaked behind open picker"
@@ -626,8 +626,14 @@ def main():
 
     assert key(13, 1) == 1  # KEY_NO closes picker
     assert u.mem_read(g_picker_open, 1)[0] == 0
-    assert key(15, 1) == 1  # KEY_DOWN on KEYSCALE page advances target selection
-    assert u.mem_read(g_ks_target_sel, 1)[0] == 1, "KEYSCALE page DOWN did not advance g_ks_target_sel"
+    assert key(17, 1) == 1  # KEY_RIGHT on KEYSCALE page advances target selection (cursor 8->9)
+    assert u.mem_read(g_ks_cursor, 1)[0] == 9, "KEYSCALE page RIGHT did not advance g_ks_cursor"
+    assert key(12, 1) == 1  # KEY_YES enables selected T10 (mt=1) target
+    assert u.mem_read(g_keyscale + 2, 1)[0] == 0x02, "KEYSCALE YES did not enable T10"
+    assert key(13, 1) == 1  # KEY_NO disables selected T10 target
+    assert u.mem_read(g_keyscale + 2, 1)[0] == 0x00, "KEYSCALE NO did not disable T10"
+    assert key(14, 1) == 1  # KEY_UP jumps to T1-T8 row (cursor 9->1 = T2)
+    assert u.mem_read(g_ks_cursor, 1)[0] == 1, "KEYSCALE UP did not jump to T1-T8 row"
 
     # Switching directly from KEYSCALE (20) to synth (tab 1, row 0 = OB-1 = 10) initializes defaults
     u.mem_write(lp0 + (25 + 5) * 2, struct.pack(">h", 18 << 8))

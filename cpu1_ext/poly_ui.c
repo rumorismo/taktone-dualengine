@@ -272,6 +272,51 @@ static int8_t   g_pick_acc;
 static struct ui_enc_state g_lvl_st;
 static struct keyscale_cfg g_keyscale[8];
 static uint8_t g_ks_target_sel[8];
+static uint8_t g_ks_t18_targets[8];
+static int8_t  g_ks_t18_tr[8][8];
+static uint8_t g_ks_page;
+static uint8_t g_ks_cursor;
+
+static void ks_sync_host(uint8_t mt)
+{
+    if (!g_host) return;
+    if (g_host->keyscale_set) g_host->keyscale_set(mt, &g_keyscale[mt]);
+    if (g_host->keyscale_t18_set) {
+        if (g_keyscale[mt].enabled) g_host->keyscale_t18_set(g_ks_t18_targets[mt], g_ks_t18_tr[mt]);
+    }
+}
+
+static uint8_t track_poly_engine(uint8_t mt);
+
+static uint8_t ks_eligible_t916(uint8_t target)
+{
+    uint8_t e = track_poly_engine(target);
+    return (e != 0u && e != 20u) ? 1u : 0u;
+}
+
+static uint8_t ks_all_on(uint8_t mt)
+{
+    uint8_t i;
+    if (g_ks_t18_targets[mt] != 0xFFu) return 0u;
+    for (i = 0; i < 8u; i++) {
+        if (ks_eligible_t916(i) && !(g_keyscale[mt].targets & (1u << i))) return 0u;
+    }
+    return 1u;
+}
+
+static void ks_set_all(uint8_t mt, int on)
+{
+    uint8_t i, m = 0u;
+    if (on) {
+        g_ks_t18_targets[mt] = 0xFFu;
+        for (i = 0; i < 8u; i++) if (ks_eligible_t916(i)) m |= (uint8_t)(1u << i);
+        g_keyscale[mt].targets = m;
+    } else {
+        g_ks_t18_targets[mt] = 0u;
+        g_keyscale[mt].targets = 0u;
+    }
+    ks_sync_host(mt);
+}
 
 static const uint16_t g_scales[7] = {
     0x0AB5u, 0x05ADu, 0x06ADu, 0x05ABu, 0x0AD5u, 0x06B5u, 0x0FFFu
@@ -585,7 +630,7 @@ void poly_ui_tick(void)
         if (eng == 20u) {
             g_keyscale[mt].enabled = 1u;
             g_keyscale[mt].source_ch = p_u7(lp, SLOT_CHAN) & 15u;
-            if (g_host->keyscale_set) g_host->keyscale_set(mt, &g_keyscale[mt]);
+            ks_sync_host(mt);
             continue;
         }
         g_keyscale[mt].enabled = 0u;
@@ -742,26 +787,50 @@ int32_t poly_ui_key(void *brain, void *event)
         return 1;
     }
 
-    if (track_poly_engine((uint8_t)(trk - 8)) == 20u && func &&
-        kid >= KEY_TRIG1 && kid < KEY_TRIG1 + 8 && !(flags & KF_REPEAT)) {
+    if (track_poly_engine((uint8_t)(trk - 8)) == 20u) {
         uint8_t mt = (uint8_t)(trk - 8);
-        uint8_t target = (uint8_t)(kid - KEY_TRIG1);
-        if (track_poly_engine(target) != 0u && track_poly_engine(target) != 20u) {
-            g_keyscale[mt].targets ^= (uint8_t)(1u << target);
-            g_ks_target_sel[mt] = target;
-            if (g_host && g_host->keyscale_set) g_host->keyscale_set(mt, &g_keyscale[mt]);
+        if (func && kid >= KEY_TRIG1 && kid < KEY_TRIG1 + 8 && !(flags & KF_REPEAT)) {
+            uint8_t target = (uint8_t)(kid - KEY_TRIG1);
+            if (ks_eligible_t916(target)) {
+                g_keyscale[mt].targets ^= (uint8_t)(1u << target);
+                g_ks_cursor = (uint8_t)(8u + target);
+                g_ks_target_sel[mt] = target;
+                ks_sync_host(mt);
+            }
+            return 1;
         }
-        return 1;
-    }
-    if (track_poly_engine((uint8_t)(trk - 8)) == 20u && kid == KEY_UP) {
-        uint8_t mt = (uint8_t)(trk - 8);
-        g_ks_target_sel[mt] = (uint8_t)((g_ks_target_sel[mt] + 7u) & 7u);
-        return 1;
-    }
-    if (track_poly_engine((uint8_t)(trk - 8)) == 20u && kid == KEY_DOWN) {
-        uint8_t mt = (uint8_t)(trk - 8);
-        g_ks_target_sel[mt] = (uint8_t)((g_ks_target_sel[mt] + 1u) & 7u);
-        return 1;
+        if (!func && kid == KEY_SYN1 && !(flags & KF_REPEAT)) {
+            g_ks_page = (uint8_t)((g_ks_page + 1u) % 3u);
+            return 1;
+        }
+        if (kid == KEY_LEFT) {
+            g_ks_cursor = (uint8_t)((g_ks_cursor + 15u) & 15u);
+            if (g_ks_cursor >= 8u) g_ks_target_sel[mt] = (uint8_t)(g_ks_cursor - 8u);
+            return 1;
+        }
+        if (kid == KEY_RIGHT) {
+            g_ks_cursor = (uint8_t)((g_ks_cursor + 1u) & 15u);
+            if (g_ks_cursor >= 8u) g_ks_target_sel[mt] = (uint8_t)(g_ks_cursor - 8u);
+            return 1;
+        }
+        if (kid == KEY_UP || kid == KEY_DOWN) {
+            g_ks_cursor ^= 8u;
+            if (g_ks_cursor >= 8u) g_ks_target_sel[mt] = (uint8_t)(g_ks_cursor - 8u);
+            return 1;
+        }
+        if (kid == KEY_YES && !(flags & KF_REPEAT)) {
+            if (g_ks_cursor < 8u) g_ks_t18_targets[mt] |= (uint8_t)(1u << g_ks_cursor);
+            else if (ks_eligible_t916((uint8_t)(g_ks_cursor - 8u)))
+                g_keyscale[mt].targets |= (uint8_t)(1u << (g_ks_cursor - 8u));
+            ks_sync_host(mt);
+            return 1;
+        }
+        if (kid == KEY_NO && !(flags & KF_REPEAT)) {
+            if (g_ks_cursor < 8u) g_ks_t18_targets[mt] &= (uint8_t)~(1u << g_ks_cursor);
+            else g_keyscale[mt].targets &= (uint8_t)~(1u << (g_ks_cursor - 8u));
+            ks_sync_host(mt);
+            return 1;
+        }
     }
 
     /* SYN1 discrete enum selector popup controls (page 16, encoder push & UP/DOWN/YES/NO) */
@@ -920,18 +989,35 @@ int32_t poly_ui_enc(void *brain, void *event)
             if (knob < 1 || knob > 8) return 0;
             d = ui_enc_step(&g_enc_st[knob - 1], raw, pushed, 8, 0);
             if (!d) return 1;
-            if (knob == 1) g_keyscale[mt].root = (uint8_t)(((int)g_keyscale[mt].root + d + 120) % 12);
-            else if (knob == 2) {
-                int si;
-                for (si = 0; si < 7 && g_scales[si] != g_keyscale[mt].scale_mask; si++) {}
-                si = (si + (d > 0 ? 1 : 6)) % 7;
-                g_keyscale[mt].scale_mask = g_scales[si];
+            if (g_ks_page == 0u) {
+                if (knob == 1) g_keyscale[mt].root = (uint8_t)(((int)g_keyscale[mt].root + d + 120) % 12);
+                else if (knob == 2) {
+                    int si;
+                    for (si = 0; si < 7 && g_scales[si] != g_keyscale[mt].scale_mask; si++) {}
+                    si = (si + (d > 0 ? 1 : 6)) % 7;
+                    g_keyscale[mt].scale_mask = g_scales[si];
+                } else if (knob == 3) {
+                    if (g_ks_cursor < 8u) {
+                        g_ks_t18_tr[mt][g_ks_cursor] = (int8_t)clamp_u8(
+                            (int)g_ks_t18_tr[mt][g_ks_cursor] + d + 48, 0, 96) - 48;
+                    } else {
+                        uint8_t target = (uint8_t)(g_ks_cursor - 8u);
+                        g_keyscale[mt].transpose[target] = (int8_t)clamp_u8(
+                            (int)g_keyscale[mt].transpose[target] + d + 48, 0, 96) - 48;
+                    }
+                } else if (knob == 4) {
+                    ks_set_all(mt, d > 0);
+                }
+            } else if (g_ks_page == 1u) {
+                int t = knob - 1;
+                g_ks_t18_tr[mt][t] = (int8_t)clamp_u8(
+                    (int)g_ks_t18_tr[mt][t] + d + 48, 0, 96) - 48;
             } else {
-                uint8_t target = g_ks_target_sel[mt];
-                g_keyscale[mt].transpose[target] = (int8_t)clamp_u8(
-                    (int)g_keyscale[mt].transpose[target] + d + 48, 0, 96) - 48;
+                int t = knob - 1;
+                g_keyscale[mt].transpose[t] = (int8_t)clamp_u8(
+                    (int)g_keyscale[mt].transpose[t] + d + 48, 0, 96) - 48;
             }
-            if (g_host && g_host->keyscale_set) g_host->keyscale_set(mt, &g_keyscale[mt]);
+            ks_sync_host(mt);
             return 1;
         }
         if (eng == 0u) return 0;
@@ -1228,30 +1314,85 @@ void poly_ui_draw(void *bmp, void *ctrl)
 
     eng = track_poly_engine(mt);
     if (eng == 20u) {
-        uint8_t target = g_ks_target_sel[mt];
+        static const char *const notes[12] = { "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
         int i;
         g_cur_page = 0u;
         fw_fillrect(bmp, 0, 0, 127, 63, 0);
-        ui_stock_sidebar(bmp, trk_lbl, "KSCL", 1, 1, trk_vol, 0);
-            static const char *const notes[12] = { "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
-            fw_textf(bmp, fw_font5, 24, 53, 102, "T9(CH%d)  A:ROOT %s", (int)g_keyscale[mt].source_ch + 1, notes[g_keyscale[mt].root % 12u]);
-        {
-            int si = 0;
+        ui_stock_sidebar_ex(bmp, trk_lbl, "KSCL", (int)g_ks_page + 1, 3,
+                            (int)g_keyscale[mt].source_ch + 1, 16, 0);
+        if (g_ks_page == 0u) {
+            int si = 0, trn;
+            int all_on = ks_all_on(mt);
             for (i = 0; i < 7; i++) if (g_scales[i] == g_keyscale[mt].scale_mask) { si = i; break; }
-            fw_textf(bmp, fw_font5, 24, 44, 102, "B:SCALE %s", g_scale_names[si]);
+            trn = (g_ks_cursor < 8u) ? (int)g_ks_t18_tr[mt][g_ks_cursor]
+                                     : (int)g_keyscale[mt].transpose[g_ks_cursor - 8u];
+            fw_textf(bmp, fw_font5, 25, 56, 100, "KSCL 1/3   ALL:%s", all_on ? "ON" : "OFF");
+            fw_fillrect(bmp, 22, 54, 127, 54, 1);
+            ui_text_fit_center(bmp, 23, 47, 46, "ROOT");
+            ui_text_fit_center(bmp, 23, 47, 38, notes[g_keyscale[mt].root % 12u]);
+            ui_text_fit_center(bmp, 49, 73, 46, "SCALE");
+            ui_text_fit_center(bmp, 49, 73, 38, g_scale_names[si]);
+            ui_text_fit_center(bmp, 75, 99, 46, "TRN");
+            {
+                char tb[8];
+                fmt_bip((uint8_t)(trn + 64), tb);
+                ui_text_fit_center(bmp, 75, 99, 38, tb);
+            }
+            fw_framerect(bmp, 102, 36, 124, 51, 1);
+            ui_text_fit_center(bmp, 103, 123, 45, "ALL");
+            ui_text_fit_center(bmp, 103, 123, 38, all_on ? "ON" : "OFF");
+            if (all_on) fw_fillrect(bmp, 103, 37, 123, 50, -1);
+
+            /* Row A: T1..T8 */
+            fw_textf(bmp, fw_font5, 24, 24, 6, "A");
+            for (i = 0; i < 8; i++) {
+                int x = 31 + i * 12;
+                int on = (g_ks_t18_targets[mt] & (1u << i)) != 0;
+                char nb[4];
+                nb[0] = (char)('1' + i); nb[1] = 0;
+                if (on) fw_fillrect(bmp, x, 22, x + 9, 30, 1);
+                ui_text_fit_center(bmp, x, x + 9, 24, nb);
+                if (on) fw_fillrect(bmp, x, 22, x + 9, 30, -1);
+                if (g_ks_cursor == (uint8_t)i) fw_framerect(bmp, x - 1, 21, x + 10, 31, 1);
+            }
+            /* Row M: T9..T16 */
+            fw_textf(bmp, fw_font5, 24, 12, 6, "M");
+            for (i = 0; i < 8; i++) {
+                int x = 31 + i * 12;
+                int elig = ks_eligible_t916((uint8_t)i);
+                int on = elig && ((g_keyscale[mt].targets & (1u << i)) != 0);
+                char nb[4];
+                if (i == 0) { nb[0] = '9'; nb[1] = 0; }
+                else { nb[0] = '1'; nb[1] = (char)('0' + (i - 1)); nb[2] = 0; }
+                if (on) fw_fillrect(bmp, x, 10, x + 9, 18, 1);
+                ui_text_fit_center(bmp, x, x + 9, 12, nb);
+                if (on) fw_fillrect(bmp, x, 10, x + 9, 18, -1);
+                if (!elig) fw_fillrect(bmp, x + 1, 9, x + 8, 9, 1);
+                if (g_ks_cursor == (uint8_t)(8 + i)) fw_framerect(bmp, x - 1, 9, x + 10, 19, 1);
+            }
+            fw_textf(bmp, fw_font5, 24, 1, 102, "L/R:SEL Y/N:ON SYN1:PG");
+        } else {
+            int p2 = (g_ks_page == 2u);
+            fw_textf(bmp, fw_font5, 25, 56, 100, p2 ? "KSCL 3/3  T9-T16" : "KSCL 2/3  T1-T8");
+            fw_fillrect(bmp, 22, 54, 127, 54, 1);
+            for (i = 0; i < 8; i++) {
+                int col = i & 3;
+                int x0 = 24 + col * 26, y = (i < 4) ? 31 : 9;
+                int on = p2 ? ((g_keyscale[mt].targets & (1u << i)) != 0)
+                            : ((g_ks_t18_targets[mt] & (1u << i)) != 0);
+                int tr = p2 ? (int)g_keyscale[mt].transpose[i] : (int)g_ks_t18_tr[mt][i];
+                char lb[6], tb[8];
+                lb[0] = 'T';
+                if (!p2) { lb[1] = (char)('1' + i); lb[2] = on ? '*' : 0; lb[3] = 0; }
+                else if (i == 0) { lb[1] = '9'; lb[2] = on ? '*' : 0; lb[3] = 0; }
+                else { lb[1] = '1'; lb[2] = (char)('0' + (i - 1)); lb[3] = on ? '*' : 0; lb[4] = 0; }
+                fmt_bip((uint8_t)(tr + 64), tb);
+                ui_text_fit_center(bmp, x0, x0 + 22, y + 10, lb);
+                ui_text_fit_center(bmp, x0, x0 + 22, y + 2,
+                    (p2 && !ks_eligible_t916((uint8_t)i)) ? (track_poly_engine((uint8_t)i) == 20u ? "SRC" : "MID") : tb);
+            }
+            fw_textf(bmp, fw_font5, 24, 1, 102, "A-H:TRN +-48  SYN1:PG");
         }
-        fw_textf(bmp, fw_font5, 24, 35, 102, "C-H:TRANSP T%d %+d", (int)target + 9,
-                 (int)g_keyscale[mt].transpose[target]);
-        for (i = 0; i < 8; i++) {
-            int x = 25 + i * 12;
-            fw_textf(bmp, fw_font5, x, 20, 12, "%d", i + 9);
-            if (g_keyscale[mt].targets & (1u << i)) fw_fillrect(bmp, x, 16, x + 7, 17, 1);
-            if (i == target) fw_framerect(bmp, x - 1, 15, x + 8, 22, 1);
-            if (track_poly_engine((uint8_t)i) == 0u || track_poly_engine((uint8_t)i) == 20u)
-                fw_fillrect(bmp, x, 12, x + 7, 12, 1);
-        }
-        if (!g_keyscale[mt].targets) fw_textf(bmp, fw_font5, 25, 27, 96, "NO TARGETS");
-        fw_textf(bmp, fw_font5, 24, 2, 102, "F+1-8:ON UP/DN:SEL");
         return;
     }
     if (eng == 0u || !ctrl) { g_cur_page = 0u; return; }
@@ -1555,6 +1696,8 @@ void poly_ui_set_vol(uint8_t mt, uint8_t vol)
 void poly_keyscale_reset(void)
 {
     uint8_t i, j;
+    g_ks_page = 0u;
+    g_ks_cursor = 8u;
     for (i = 0; i < 8u; i++) {
         g_keyscale[i].enabled = 0u;
         g_keyscale[i].source_ch = (uint8_t)(8u + i);
@@ -1563,8 +1706,39 @@ void poly_keyscale_reset(void)
         g_keyscale[i].scale_mask = g_scales[0];
         g_keyscale[i].reserved[0] = g_keyscale[i].reserved[1] = 0u;
         g_ks_target_sel[i] = 0u;
-        for (j = 0; j < 8u; j++) g_keyscale[i].transpose[j] = 0;
-        if (g_host && g_host->keyscale_set) g_host->keyscale_set(i, &g_keyscale[i]);
+        g_ks_t18_targets[i] = 0u;
+        for (j = 0; j < 8u; j++) {
+            g_keyscale[i].transpose[j] = 0;
+            g_ks_t18_tr[i][j] = 0;
+        }
+        ks_sync_host(i);
+    }
+    if (g_host && g_host->keyscale_t18_set) {
+        int8_t z[8] = {0,0,0,0,0,0,0,0};
+        g_host->keyscale_t18_set(0u, z);
+    }
+}
+
+void poly_keyscale_t18_export(uint8_t out[72])
+{
+    uint32_t i, j;
+    for (i = 0; i < 8u; i++) out[i] = g_ks_t18_targets[i];
+    for (i = 0; i < 8u; i++)
+        for (j = 0; j < 8u; j++) out[8u + i * 8u + j] = (uint8_t)g_ks_t18_tr[i][j];
+}
+
+void poly_keyscale_t18_import(const uint8_t in[72])
+{
+    uint32_t i, j;
+    for (i = 0; i < 8u; i++) {
+        g_ks_t18_targets[i] = in[i];
+        for (j = 0; j < 8u; j++) {
+            int8_t v = (int8_t)in[8u + i * 8u + j];
+            if (v < -48) v = -48;
+            if (v >  48) v =  48;
+            g_ks_t18_tr[i][j] = v;
+        }
+        ks_sync_host((uint8_t)i);
     }
 }
 

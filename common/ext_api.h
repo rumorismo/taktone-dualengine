@@ -24,6 +24,8 @@ struct ext_host_api {
     volatile uint8_t *poly_enabled_mask;
     /* CPU1-resident callback; copies cfg synchronously (ext UI has separate link). */
     void (*keyscale_set)(uint8_t source_mt, const struct keyscale_cfg *cfg);
+    /* T1-T8 CPU2 synth KeyScale target mask + signed transpose offsets (±48). */
+    void (*keyscale_t18_set)(uint8_t targets, const int8_t tr[8]);
 };
 
 /* Fixed-address entry points implemented in cpu1_ext (0x43500000) */

@@ -154,18 +154,9 @@ static void apply_groove(uint8_t mt, uint8_t gid)
     }
 }
 
-void arp_ui_init(const struct ext_host_api *api)
+void arp_ui_reset_defaults(void)
 {
     uint8_t m, s;
-    g_host = api;
-    g_sel_trk = 0u;
-    g_sel_step = 0u;
-    g_last_mode = 2u;
-    g_last_disp = 0xFFu;
-    g_last_knob = 0xFFu;
-    g_last_knob_ttl = 0u;
-    g_resync_active = 0u;
-    g_seen_ready = 0u;
     for (m = 0; m < 8u; m++) {
         g_arp_ui[m].mode      = 0u;
         g_arp_ui[m].rate      = 3u;
@@ -180,6 +171,48 @@ void arp_ui_init(const struct ext_host_api *api)
             g_arp_vel[m][s] = 0u;
         }
     }
+}
+
+void arp_ui_export_vel(uint8_t out_packed[32])
+{
+    uint8_t m, s;
+    for (m = 0; m < 8u; m++) {
+        for (s = 0; s < 4u; s++) {
+            out_packed[m * 4u + s] = (uint8_t)(
+                (g_arp_vel[m][s * 4u + 0u] & 3u) |
+                ((g_arp_vel[m][s * 4u + 1u] & 3u) << 2) |
+                ((g_arp_vel[m][s * 4u + 2u] & 3u) << 4) |
+                ((g_arp_vel[m][s * 4u + 3u] & 3u) << 6));
+        }
+    }
+}
+
+void arp_ui_import_vel(const uint8_t in_packed[32])
+{
+    uint8_t m, s;
+    for (m = 0; m < 8u; m++) {
+        for (s = 0; s < 4u; s++) {
+            uint8_t b = in_packed[m * 4u + s];
+            g_arp_vel[m][s * 4u + 0u] = (uint8_t)(b & 3u);
+            g_arp_vel[m][s * 4u + 1u] = (uint8_t)((b >> 2) & 3u);
+            g_arp_vel[m][s * 4u + 2u] = (uint8_t)((b >> 4) & 3u);
+            g_arp_vel[m][s * 4u + 3u] = (uint8_t)((b >> 6) & 3u);
+        }
+    }
+}
+
+void arp_ui_init(const struct ext_host_api *api)
+{
+    g_host = api;
+    g_sel_trk = 0u;
+    g_sel_step = 0u;
+    g_last_mode = 2u;
+    g_last_disp = 0xFFu;
+    g_last_knob = 0xFFu;
+    g_last_knob_ttl = 0u;
+    g_resync_active = 0u;
+    g_seen_ready = 0u;
+    arp_ui_reset_defaults();
 }
 
 void arp_ui_resync_start(void)
