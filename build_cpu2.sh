@@ -75,7 +75,7 @@ m68k-linux-gnu-gcc "${CFLAGS[@]}" -DPD_BULK=0x40100000u -c third_party/digihalo/
 # Rack pedal DSPs below are FX (only hot when loaded in a slot) -> -Os size reclaim [-16,070 raw].
 m68k-linux-gnu-gcc "${CFLAGS[@]}" -Os -DDH_BULK=0x40400000u -c third_party/digiprism/dsp.c -o build/third_party_digiprism_dsp.o  # [-12,426]
 m68k-linux-gnu-gcc "${CFLAGS[@]}" -Os -DDH_BULK=0x40400000u -c cpu2/wrap_prism.c           -o build/cpu2_wrap_prism.o             # [   -24]
-m68k-linux-gnu-gcc "${CFLAGS[@]}" -DDC_BULK=0x40C00000u -c third_party/digiswarm/dsp.c -o build/third_party_digiswarm_dsp.o
+m68k-linux-gnu-gcc "${CFLAGS[@]}" -Os -DDC_BULK=0x40C00000u -c third_party/digiswarm/dsp.c -o build/third_party_digiswarm_dsp.o
 m68k-linux-gnu-gcc "${CFLAGS[@]}" -Os -DDC_BULK=0x40C00000u -c cpu2/wrap_swarm.c           -o build/cpu2_wrap_swarm.o             # [   -22]
 m68k-linux-gnu-gcc "${CFLAGS[@]}" -Os -DPD_BULK=0x42800000u -c third_party/digitide/dsp.c  -o build/third_party_digitide_dsp.o    # [ -4,158]
 m68k-linux-gnu-gcc "${CFLAGS[@]}" -DPD_BULK=0x42C00000u -c third_party/digitriad/dsp.c -o build/third_party_digitriad_dsp.o

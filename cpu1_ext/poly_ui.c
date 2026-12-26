@@ -398,33 +398,18 @@ static void fmt_bip(int v, char *buf)
 
 static const struct cm_knob *ext_get_poly_knob(uint8_t eng, uint8_t idx)
 {
-    const struct cm_ui *ui = 0;
-    const struct cm_ui32 *ui32 = 0;
+    static const struct cm_ui *const uis[POLY_ENG_COUNT] = {
+        0, &ui_sophie, &ui_msin, &ui_mnoi, &ui_msaw, &ui_mpls, &ui_mens, &ui_mvo, &ui_psin, &ui_chrd,
+        &ui_ob1.base, &ui_macro, &ui_101.base, &ui_string, &ui_dtfm.base, &ui_dwav.base,
+        &ui_zibn.base, &ui_undr.base, &ui_vlns.base, &ui_lyra.base, 0
+    };
+    const uint32_t m32 = (1u<<10)|(1u<<12)|(1u<<14)|(1u<<15)|(1u<<16)|(1u<<17)|(1u<<18)|(1u<<19);
+    const struct cm_ui *ui;
     if (eng == 0u || eng >= POLY_ENG_COUNT || idx >= 15u) return 0;
-    switch (eng) {
-    case 1:  ui = &ui_sophie; break;
-    case 2:  ui = &ui_msin;   break;
-    case 3:  ui = &ui_mnoi;   break;
-    case 4:  ui = &ui_msaw;   break;
-    case 5:  ui = &ui_mpls;   break;
-    case 6:  ui = &ui_mens;   break;
-    case 7:  ui = &ui_mvo;    break;
-    case 8:  ui = &ui_psin;   break;
-    case 9:  ui = &ui_chrd;   break;
-    case 10: ui32 = &ui_ob1;  ui = &ui_ob1.base; break;
-    case 11: ui = &ui_macro;  break;
-    case 12: ui32 = &ui_101;  ui = &ui_101.base; break;
-    case 13: ui = &ui_string; break;
-    case 14: ui32 = &ui_dtfm; ui = &ui_dtfm.base; break;
-    case 15: ui32 = &ui_dwav; ui = &ui_dwav.base; break;
-    case 16: ui32 = &ui_zibn; ui = &ui_zibn.base; break;
-    case 17: ui32 = &ui_undr; ui = &ui_undr.base; break;
-    case 18: ui32 = &ui_vlns; ui = &ui_vlns.base; break;
-    case 19: ui32 = &ui_lyra; ui = &ui_lyra.base; break;
-    default: return 0;
-    }
+    ui = uis[eng];
+    if (!ui) return 0;
     if (idx < 8u) return &ui->knob[idx];
-    if (ui32) return &ui32->extra[idx - 8u];
+    if (m32 & (1u << eng)) return &((const struct cm_ui32 *)ui)->extra[idx - 8u];
     return 0;
 }
 
@@ -450,28 +435,11 @@ static int ext_fmt_poly_param(uint8_t eng, uint8_t idx, uint8_t val, char *buf)
 
 static const void *eng_icon(uint8_t eng)
 {
-    switch (eng) {
-    case 1:  return &ic_sophie;
-    case 2:  return &ic_sin;
-    case 3:  return &ic_nois;
-    case 4:  return &ic_saw;
-    case 5:  return &ic_puls;
-    case 6:  return &ic_ens;
-    case 7:  return &ic_vo;
-    case 8:  return &ic_psin;
-    case 9:  return &ic_chrd;
-    case 10: return &ic_ob1;
-    case 11: return &ic_macr;
-    case 12: return &ic_101;
-    case 13: return &ic_string;
-    case 14: return &ic_dtfm;
-    case 15: return &ic_dwav;
-    case 16: return &ic_zibn;
-    case 17: return &ic_undr;
-    case 18: return &ic_vlns;
-    case 19: return &ic_lyra;
-    default: return 0;
-    }
+    static const void *const ics[POLY_ENG_COUNT] = {
+        0, &ic_sophie, &ic_sin, &ic_nois, &ic_saw, &ic_puls, &ic_ens, &ic_vo, &ic_psin, &ic_chrd,
+        &ic_ob1, &ic_macr, &ic_101, &ic_string, &ic_dtfm, &ic_dwav, &ic_zibn, &ic_undr, &ic_vlns, &ic_lyra, 0
+    };
+    return (eng < POLY_ENG_COUNT) ? ics[eng] : 0;
 }
 
 static void px_defaults(uint8_t mt, uint8_t eng)

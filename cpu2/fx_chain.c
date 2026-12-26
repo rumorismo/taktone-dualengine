@@ -90,6 +90,14 @@ static inline int32_t sat_add32(int32_t a, int32_t b)
     return s << 1;
 }
 
+static inline int32_t sat_sub32(int32_t a, int32_t b)
+{
+    int32_t s = (a >> 1) - (b >> 1);
+    if (s > 0x3FFFFFFF) return 0x7FFFFFFF;
+    if (s < -0x3FFFFFFF) return -0x7FFFFFFF;
+    return s << 1;
+}
+
 /* ---- Uniform FX Plugin Interface --------------------------------------- */
 struct fx_plugin {
     uint32_t bulk_base;
@@ -349,6 +357,14 @@ static const struct fx_plugin g_plugins[FX_COUNT] = {
 static uint16_t g_bank_ready;
 static uint32_t g_bank_pos[FX_COUNT];
 static uint8_t  g_last_reset_tog[RACK_FX_SLOTS];
+/* Auto Kill-Dry for PAR slots (studio aux-send behavior — dry never doubles!):
+ *   - Pedals 2..8: pin internal MIX/BLEND to 127 (and HALO S_DRY=0) while in PAR;
+ *     restore saved user values smoothly when returning to SER.
+ *   - Zero-latency FX (TONE/DJF/G-EQ/SMAX): subtract dry_in after process. */
+static const uint8_t g_par_mix_p[FX_COUNT] = { 0, 0, 2, 3, 4, 1, 3, 3, 7, 0, 0, 0 };
+static uint8_t  g_user_mix[FX_COUNT];
+static uint8_t  g_user_halo_dry;
+static uint16_t g_par_kd_mask;
 
 static void bank_clear_step(uint8_t pid)
 {
@@ -383,7 +399,10 @@ void fx_chain_init(void)
 {
     uint32_t i;
     g_bank_ready = (1u << FX_OFF) | (1u << FX_TONEFX);
-    for (i = 0; i < FX_COUNT; i++) g_bank_pos[i] = 0u;
+    for (i = 0; i < FX_COUNT; i++) { g_bank_pos[i] = 0u; g_user_mix[i] = 64u; }
+    g_user_mix[FX_PRISM] = 96u;
+    g_user_halo_dry = 127u;
+    g_par_kd_mask = 0u;
     for (i = 0; i < RACK_FX_SLOTS; i++) g_last_reset_tog[i] = 0u;
 
     /* Pre-clear HALO bank at boot so default reverb is ready immediately on first note */
@@ -412,6 +431,14 @@ void fx_chain_apply_delta(const struct ctrl_delta *d)
     uint8_t ch  = d->op & DELTA_CH_MASK;
     if (op == D_OP_FX_PARAM) {
         if (ch > FX_OFF && ch < FX_COUNT && g_plugins[ch].set_param) {
+            uint8_t mp = g_par_mix_p[ch];
+            if (mp && d->p1 == mp) {
+                g_user_mix[ch] = d->p2 & 127u;
+                if (g_par_kd_mask & (uint16_t)(1u << ch)) return;
+            } else if (ch == FX_HALO && d->p1 == 15u) {
+                g_user_halo_dry = d->p2 & 127u;
+                if (g_par_kd_mask & (uint16_t)(1u << FX_HALO)) return;
+            }
             g_plugins[ch].set_param(d->p1, d->p2);
         }
     } else if (op == D_OP_SYS_CMD) {
@@ -484,6 +511,23 @@ void fx_chain_process(int32_t *buf, const struct rack_fx_hdr *hdr, struct fx_sta
         hold = (sf & SL_F_HOLD) != 0;
         par  = (sf & SL_F_PARALLEL) != 0;
 
+        /* Auto Kill-Dry state sync (runs even while bypassed so SER<->PAR stays consistent) */
+        {
+            uint8_t mp = g_par_mix_p[pid];
+            if (mp) {
+                uint16_t bit = (uint16_t)(1u << pid);
+                if (par && !(g_par_kd_mask & bit)) {
+                    pl->set_param(mp, 127u);
+                    if (pid == FX_HALO) pl->set_param(15u, 0u);
+                    g_par_kd_mask |= bit;
+                } else if (!par && (g_par_kd_mask & bit)) {
+                    pl->set_param(mp, g_user_mix[pid]);
+                    if (pid == FX_HALO) pl->set_param(15u, g_user_halo_dry);
+                    g_par_kd_mask &= (uint16_t)~bit;
+                }
+            }
+        }
+
         /* Skip idle bypassed slots quickly */
         if (byp && (!trails || !(pl->is_active && pl->is_active()))) continue;
 
@@ -495,10 +539,12 @@ void fx_chain_process(int32_t *buf, const struct rack_fx_hdr *hdr, struct fx_sta
         }
 
         if (par) {
+            uint8_t sub_dry = (g_par_mix_p[pid] == 0u);
             for (i = 0; i < 64; i++) slot_tmp[i] = dry_in[i];
             pl->process(slot_tmp, byp, trails, hold, mono);
             for (i = 0; i < 64; i++) {
-                int32_t w = (slot_tmp[i] >> 7) * sm;
+                int32_t wet = sub_dry ? sat_sub32(slot_tmp[i], dry_in[i]) : slot_tmp[i];
+                int32_t w = (wet >> 7) * sm;
                 par_acc[i] = sat_add32(par_acc[i], w);
             }
             any_par = 1;

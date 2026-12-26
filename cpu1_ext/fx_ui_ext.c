@@ -285,7 +285,7 @@ static char g_ren_buf[6];
 static uint16_t g_ren_trig_held;
 
 static const char g_ren_words[12][5] = {
-    "KICK","SNAR","HATS","BASS","LEAD","PAD","CHRD","ARP","KEYS","PLCK","VOX","FX"
+    "KICK","SNAR","CLAP","OHAT","PERC","RIM","TOM","LOOP","BASS","LEAD","PAD","FX"
 };
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
