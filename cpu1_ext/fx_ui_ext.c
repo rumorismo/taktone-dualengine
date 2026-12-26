@@ -294,10 +294,10 @@ static uint8_t g_ch_mt, g_ch_step, g_ch_oct = 4u, g_ch_arp_swallow, g_ch_undo[4]
 static uint16_t g_ch_trig_held;
 
 static const char g_ren_words[16][5] = {
-    "KICK","SNAR","CLAP","OHAT",
-    "CHAT","PERC","RIM","TOM",
-    "LOOP","STAB","SUB","BASS",
-    "LEAD","PAD","FX","AUTO"
+    "AUTO","KICK","SNAR","CLAP",
+    "OHAT","CHAT","PERC","RIM",
+    "TOM","LOOP","STAB","SUB",
+    "BASS","LEAD","PAD","FX"
 };
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -516,8 +516,8 @@ static void update_leds(void)
                 uint8_t sh = (uint8_t)((led & 3u) * 2u);
                 uint8_t sel = TAKTONE_SEL_STATE[grp];
                 uint8_t cur = (uint8_t)((sel >> sh) & 3u);
-                if (cur > 0u) {
-                    sel = (uint8_t)(sel & ~(3u << sh));
+                if (cur != 1u) {
+                    sel = (uint8_t)((sel & ~(3u << sh)) | (1u << sh));
                     TAKTONE_SEL_STATE[grp] = sel;
                     FW_SEL_EMIT(grp, sel);
                 }
@@ -1779,10 +1779,9 @@ static void draw_view_mixer(void *bmp, int page2)
 
 static void ren_gen_auto(uint8_t trk, char out[6])
 {
-    const char *tg = poly_trk_tag3(trk);
+    const char *w = g_ren_words[1u + (((uint32_t)trk + (uint32_t)g_ren_auto_seq++) % 15u)];
     int i = 0;
-    while (tg[i] && i < 4) { out[i] = tg[i]; i++; }
-    if (i < 5) out[i++] = (char)('1' + (g_ren_auto_seq++ & 3u));
+    while (w[i] && i < 5) { out[i] = w[i]; i++; }
     out[i] = 0;
 }
 
@@ -1917,7 +1916,7 @@ void ext_ui_tick(void *ctrl)
                 g_prev_trk = (uint8_t)at;
                 if (g_view == 0u && g_trk_names[at][0]) {
                     g_flash_trk = (uint8_t)at;
-                    g_flash_ttl = 7u; /* crisp ~0.22s track-switch flash */
+                    g_flash_ttl = 14u; /* ~0.45s track-switch flash */
                     g_ui_dirty = 1u;
                 }
             }
@@ -1997,7 +1996,7 @@ int32_t ext_ui_key(void *brain, void *event)
             int32_t at = (*(volatile int32_t *)0x4197c6b4u);
             g_ren_trk = (uint8_t)clampi((int)at, 0, 15);
             g_ren_pool = 0u;
-            for (int wi = 0; wi < 15; wi++)
+            for (int wi = 1; wi < 16; wi++)
                 if (eq_str(g_trk_names[g_ren_trk], g_ren_words[wi])) { g_ren_pool = (uint8_t)wi; break; }
             g_ren_swallow = 1u;
             g_view = 8u;
@@ -2218,7 +2217,7 @@ int32_t ext_ui_key(void *brain, void *event)
     if (g_view == 8u) {
         if (kid == KEY_NO) { g_view = 0u; g_ui_dirty = 1u; return 1; }
         if (kid == KEY_YES) {
-            if (g_ren_pool == 15u) {
+            if (g_ren_pool == 0u) {
                 ren_gen_auto(g_ren_trk, g_trk_names[g_ren_trk]);
             } else {
                 const char *w = g_ren_words[g_ren_pool];
@@ -2228,7 +2227,7 @@ int32_t ext_ui_key(void *brain, void *event)
             }
             g_pat_used[g_cur_pat & 127u] = 1u;
             g_flash_trk = g_ren_trk;
-            g_flash_ttl = 7u;
+            g_flash_ttl = 14u;
             g_view = 0u;
             g_ui_dirty = 1u;
             return 1;
@@ -2361,18 +2360,26 @@ int32_t ext_ui_enc(void *brain, void *event)
     knob   = *(int32_t *)((char *)event + 12);
     raw    = *(int32_t *)((char *)event + 16);
     pushed = (*(const uint8_t *)((const char *)event + 20)) != 0;
-    /* LEVEL/DATA knob (ev+12 == 0 or 9) always adjusts active track volume across ALL custom views! */
+    /* LEVEL/DATA knob (ev+12 == 0 or 9): slot MIX on SYN2 edit pages (2/3), active track volume elsewhere. */
     if (knob == 0 || knob == 9) {
-        int32_t at = (*(volatile int32_t *)0x4197c6b4u);
         d = ui_enc_step(&g_enc_st[0], raw, pushed, 4, 1);
-        if (d != 0 && at >= 0 && at < 16) {
-            if (at < 8) {
-                void *proj = FW_GET_PROJECT();
-                void *set  = proj ? FW_GET_SETTINGS(proj) : 0;
-                if (set) FW_SET_TRK_LVL(set, at, clampi((int)(FW_GET_TRK_LVL(set, at) >> 8) + d, 0, 127) << 8);
+        if (d != 0) {
+            if ((g_view == 2u || g_view == 3u) && g_host && g_host->fx_hdr) {
+                uint8_t s = g_sel_slot & 3u;
+                g_host->fx_hdr->slot_mix[s] = (uint8_t)clampi((int)g_host->fx_hdr->slot_mix[s] + d, 0, 127);
+                g_pat_used[g_cur_pat & 127u] = 1u;
             } else {
-                uint8_t mt = (uint8_t)(at - 8);
-                poly_ui_set_vol(mt, (uint8_t)clampi((int)poly_ui_get_vol(mt) + d, 0, 127));
+                int32_t at = (*(volatile int32_t *)0x4197c6b4u);
+                if (at >= 0 && at < 16) {
+                    if (at < 8) {
+                        void *proj = FW_GET_PROJECT();
+                        void *set  = proj ? FW_GET_SETTINGS(proj) : 0;
+                        if (set) FW_SET_TRK_LVL(set, at, clampi((int)(FW_GET_TRK_LVL(set, at) >> 8) + d, 0, 127) << 8);
+                    } else {
+                        uint8_t mt = (uint8_t)(at - 8);
+                        poly_ui_set_vol(mt, (uint8_t)clampi((int)poly_ui_get_vol(mt) + d, 0, 127));
+                    }
+                }
             }
             g_ui_dirty = 1u;
         }

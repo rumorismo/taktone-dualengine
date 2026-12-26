@@ -293,7 +293,7 @@ static void ui_circle(void *bmp, int cx, int cy, int r)
         ui_px(bmp, cx + x, cy - y, 1);
         y++;
         if (err < 0) err += 2 * y + 1;
-        else { x--; err += 2 * (y - x + 1); }
+        else { x--; err += 2 * (y - x) + 1; }
     }
 }
 
@@ -315,15 +315,17 @@ static void ui_draw_bipolar_dial(void *bmp, int x, int y, int v0_127)
     int v = g_clamp(v0_127, 0, 127);
     /* Sweep -135 deg (idx 10) .. 0 deg (idx 0) .. +135 deg (idx 6) clockwise */
     int idx = (10 + (v * 12 + 63) / 127) & 15;
-    int i;
     ui_circle(bmp, cx, cy, 7);
-    for (i = cy - 5; i <= cy + 5; i += 2) ui_px(bmp, cx, i, 1);
+    /* Crisp top 12-o'clock center detent tick (no dashed clutter colliding with centered needle) */
+    ui_px(bmp, cx, cy + 7, 0);
+    ui_px(bmp, cx, cy + 6, 1);
+    ui_px(bmp, cx, cy + 8, 1);
     ui_line(bmp, cx, cy, cx + g_clk_dx[idx], cy + g_clk_dy[idx]);
-    /* Tiny '-' bottom-left and '+' bottom-right markers inside 23px slot [x-2..x+20] */
-    fw_fillrect(bmp, x - 1, y + 1, x + 1, y + 1, 1);
-    fw_fillrect(bmp, x + 17, y + 1, x + 19, y + 1, 1);
-    ui_px(bmp, x + 18, y, 1);
-    ui_px(bmp, x + 18, y + 2, 1);
+    /* Clean '-' bottom-left and '+' bottom-right markers clear of the circle arc */
+    fw_fillrect(bmp, x - 2, y + 1, x, y + 1, 1);
+    fw_fillrect(bmp, x + 18, y + 1, x + 20, y + 1, 1);
+    ui_px(bmp, x + 19, y, 1);
+    ui_px(bmp, x + 19, y + 2, 1);
 }
 
 static void ui_draw_toggle_pill(void *bmp, int x, int y, int on)

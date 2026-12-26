@@ -201,7 +201,15 @@ def main():
         k = struct.unpack(">i", uc.mem_read(sp + 4, 4))[0]
         uc.reg_write(UC_M68K_REG_D0, 1 if k in key_down_set else 0)
 
+    uart_pkts = []
+    def hook_uart(uc, pc, size, _):
+        sp = uc.reg_read(UC_M68K_REG_A7)
+        n, ptr = struct.unpack(">II", uc.mem_read(sp + 4, 8))
+        if 0 < n <= 16:
+            uart_pkts.append(bytes(uc.mem_read(ptr, n)))
+
     u.hook_add(UC_HOOK_CODE, hook_kd, None, begin=0x400D399C, end=0x400D399C)
+    u.hook_add(UC_HOOK_CODE, hook_uart, None, begin=0x400024C0, end=0x400024C0)
     u.hook_add(UC_HOOK_CODE, hook_fillrect, None, begin=0x400C1BCE, end=0x400C1BCE)
     u.hook_add(UC_HOOK_CODE, hook_framerect, None, begin=0x400C19B2, end=0x400C19B2)
     u.hook_add(UC_HOOK_CODE, hook_textf, None, begin=0x400C27A4, end=0x400C27A4)
@@ -897,7 +905,8 @@ def main():
     finally:
         key_down_set.discard(2)
     # RIGHT moves pool 0 ("KICK") -> 1 ("SNAR")
-    key(17, 1)
+    key(17, 1)  # AUTO(0) -> KICK(1)
+    key(17, 1)  # KICK(1) -> SNAR(2)
     assert u.mem_read(sym["g_trk_names"] + 2 * 6, 6)[:1] == b"\x00", "unsaved rename must not persist"
     key(12, 1)  # YES saves "SNAR" to track 3
     assert u.mem_read(g_view, 1) == b"\x00"
@@ -925,10 +934,25 @@ def main():
     assert key(24 + 2, 0x10) == 1
     u.mem_write(sym["g_func_held"], b"\x00")
     u.mem_write(g_view, b"\x00")
-    # Also verify LEVEL knob works in custom screens
+    # Also verify LEVEL knob works in Mixer AND adjusts slot_mix on SYN2 pages 2/3
     u.mem_write(g_view, b"\x05")
     assert enc(0, -4) == 1, "LEVEL knob must be handled in Mixer"
+    u.mem_write(g_view, b"\x02")
+    u.mem_write(sym["g_sel_slot"], b"\x01")
+    u.mem_write(HDR + 16 + 1, b"\x40")
+    assert enc(0, 4) == 1
+    assert u.mem_read(HDR + 16 + 1, 1)[0] == 0x41, "LEVEL knob on SYN2 page 2 must adjust slot_mix"
+    # Verify SYN2 open sets TRIG/SYN1/FLTR/AMP/LFO selector slots (19,20,22,23,24) to dim (1)
+    u.mem_write(0x47BE01E2, b"\x01")
+    u.mem_write(sym["g_was_syn2_open"], b"\x00")
+    for grp in (4, 5, 6):
+        u.mem_write(0x47BE01D0 + grp, b"\x00")
+    tick(1)
+    for led in (19, 20, 22, 23, 24):
+        sel_v = (u.mem_read(0x47BE01D0 + (led >> 2), 1)[0] >> ((led & 3) * 2)) & 3
+        assert sel_v == 1, f"SYN2 open LED {led} selector expected dim=1, got {sel_v}"
     u.mem_write(g_view, b"\x00")
+    tick(1)
     # Also verify Rack Dashboard Knob D relabels dynamically (TONE->LIM, HALO->FRZ)
     u.mem_write(HDR + 8, bytes([1, 2, 3, 0]))
     u.mem_write(sym["g_sel_slot"], b"\x00")
@@ -982,6 +1006,12 @@ def main():
     u.mem_write(HDR, bytes(24))
     key_down_set.add(2)  # hold MIDI (KEY_TRK)
     try:
+        # Verify mg_tick emits purple PAL_PRP_MD (28) to T1..T4 (LEDs 46..49) outside any mode
+        u.mem_write(0x47BE01E2, b"\x01")
+        uart_pkts.clear()
+        tick(1)
+        prp_t = {p[1] for p in uart_pkts if len(p) == 6 and p[0] == 0xB4 and p[2] == 28 and 46 <= p[1] <= 49}
+        assert prp_t == {46, 47, 48, 49}, f"MIDI held must light T1-T4 purple (28), got {prp_t}"
         assert key(6, 1) == 1 and u.mem_read(g_view, 1) == b"\x05", "MIDI+SAVE PROJ must open Mixer"
         assert key(6, 0x10) == 1, "SAVE PROJ release must be swallowed"
         u.mem_write(g_view, b"\x00")

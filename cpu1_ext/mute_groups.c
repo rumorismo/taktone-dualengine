@@ -143,11 +143,13 @@ static uint8_t  g_midi_retrig_on, g_midi_retrig_held;
 
 void rack_leds_midi_retrig(uint8_t on, uint8_t held)
 {
-    if (g_midi_retrig_on && !on) {
+    uint8_t next = on ? 1u : 0u;
+    if (g_midi_retrig_on != next) {
         int i;
         for (i = 0; i < 4; i++) g_mg_led_cache[i] = 0xFFu;
+        if (!next) TAKTONE_SCENES_LED_CACHE = 0xFFFFFFFFu;
     }
-    g_midi_retrig_on = on ? 1u : 0u;
+    g_midi_retrig_on = next;
     g_midi_retrig_held = (uint8_t)(held & 0x0Fu);
 }
 static uint8_t  g_mg_func_preview;
@@ -417,6 +419,9 @@ void mg_tick(void)
     }
 
     if (g_mg_in_mute) {
+        g_mg_func_preview = 0u;
+        update_t1_t4_leds();
+    } else if (g_midi_retrig_on) {
         g_mg_func_preview = 0u;
         update_t1_t4_leds();
     } else {
