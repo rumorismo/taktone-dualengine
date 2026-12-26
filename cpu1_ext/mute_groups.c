@@ -226,6 +226,13 @@ static void write_live_mutes(uint8_t submode, uint16_t target)
     }
 }
 
+uint16_t mg_get_mutes(void)
+{
+    uint8_t sub = 0u;
+    if (qm_active_view(&sub)) return read_live_mutes(sub);
+    return (uint16_t)(read_live_mutes(0u) | read_live_mutes(1u));
+}
+
 static uint16_t active_group_or(void)
 {
     uint16_t m = 0u;

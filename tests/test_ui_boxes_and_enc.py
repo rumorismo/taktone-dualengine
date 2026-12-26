@@ -143,11 +143,13 @@ def main():
         0x40060392, 0x40060740, 0x4003197E, 0x40031EF6, 0x4009700A,
         0x40060932, 0x40060AD2, 0x40032200,          # PAN_ALT, VSLIDE, bandpass box
         0x400C1BCE, 0x400C19B2, 0x400C27A4, 0x400C2B88, 0x40028E1A,
-        0x400D399C, 0x40001884, 0x400019B6, 0x400024C0, 0x400E6460,
+        0x40001884, 0x400019B6, 0x400024C0, 0x400E6460,
         0x400084FE, 0x41100200,  # push_delta stub
+        0x400C9B1C, 0x4001D8A8, 0x40014E70, 0x400EB542,
+        0x40020DA6, 0x40015786, 0x40012B12, 0x4001289C,
     ):
         u.mem_write(addr, bytes.fromhex("70004e75"))  # moveq #0,d0; rts
-    for addr in (0x4001FDEE, 0x4001FD74, 0x40138882, 0x40014D86):
+    for addr in (0x4001FDEE, 0x4001FD74, 0x40138882, 0x40014D86, 0x400D399C, 0x4001D5F2):
         u.mem_write(addr, bytes.fromhex("4e75"))      # rts (return value set in hook)
 
     # Capture draw calls for pixel audit
@@ -192,6 +194,13 @@ def main():
         t, v88 = struct.unpack(">ii", uc.mem_read(sp + 8, 8))
         trk_lvls[t & 7] = v88 >> 8
 
+    key_down_set = set()
+    def hook_kd(uc, pc, size, _):
+        sp = uc.reg_read(UC_M68K_REG_A7)
+        k = struct.unpack(">i", uc.mem_read(sp + 4, 4))[0]
+        uc.reg_write(UC_M68K_REG_D0, 1 if k in key_down_set else 0)
+
+    u.hook_add(UC_HOOK_CODE, hook_kd, None, begin=0x400D399C, end=0x400D399C)
     u.hook_add(UC_HOOK_CODE, hook_framerect, None, begin=0x400C19B2, end=0x400C19B2)
     u.hook_add(UC_HOOK_CODE, hook_textf, None, begin=0x400C27A4, end=0x400C27A4)
     u.hook_add(UC_HOOK_CODE, hook_get_proj, None, begin=0x40138882, end=0x40138882)
@@ -859,6 +868,57 @@ def main():
     assert not led_claims, f"audio track must claim no LEDs: {led_claims}"
     u.mem_write(g_keyscale + 0, b"\x00")
     print("PASS: MASHUP purple (hdr + helper paths, KB+PG, precedence) & KEYSCALE green wash/trig highlight")
+
+    # =========================================================================
+    # 6. WAVE 8: Mixer real M badge + machine tags, MIDI+SONG rename, switch flash
+    # =========================================================================
+    muted_trks = {2}  # track 3 muted in Global Mute
+    def hook_gmute(uc, pc, size, _):
+        sp = uc.reg_read(UC_M68K_REG_A7)
+        t = struct.unpack(">i", uc.mem_read(sp + 8, 4))[0]
+        uc.reg_write(UC_M68K_REG_D0, 1 if t in muted_trks else 0)
+    u.hook_add(UC_HOOK_CODE, hook_gmute, None, begin=0x4001D5F2, end=0x4001D5F2)
+    frames.clear(); fills.clear(); texts.clear()
+    u.mem_write(g_view, b"\x05")
+    call("ext_ui_draw", BMP, CTRL)
+    assert any(s == "M" and y == 2 for _, y, s, _, _ in texts), f"muted strip missing M badge: {texts}"
+    assert any(s == "1SH" for _, _, s, _, _ in texts), f"mixer missing 3-char machine tag: {texts}"
+
+    # MIDI + SONG opens g_view == 8 (rename), arrows pick preset, TRIG types, YES saves
+    u.mem_write(g_view, b"\x00")
+    u.mem_write(FW_ACTIVE_TRK, words(2))  # track 3
+    key_down_set.add(2)
+    try:
+        assert key(5, 1) == 1, "MIDI+SONG must open rename"
+        assert u.mem_read(g_view, 1) == b"\x08"
+        assert key(5, 0x10) == 1, "MIDI+SONG release must be swallowed"
+    finally:
+        key_down_set.discard(2)
+    # RIGHT moves pool 0 ("KICK") -> 1 ("SNAR")
+    key(17, 1)
+    assert u.mem_read(sym["g_trk_names"] + 2 * 6, 6)[:1] == b"\x00", "unsaved rename must not persist"
+    key(12, 1)  # YES saves "SNAR" to track 3
+    assert u.mem_read(g_view, 1) == b"\x00"
+    assert u.mem_read(sym["g_trk_names"] + 2 * 6, 6) == b"SNAR\x00\x00"
+    assert u.mem_read(sym["g_flash_ttl"], 1)[0] > 0, "saving name should trigger flash"
+    # Switch track -> 0, then back to 2 -> flash shows "SNAR" banner
+    u.mem_write(FW_ACTIVE_TRK, words(0)); tick(2)
+    u.mem_write(FW_ACTIVE_TRK, words(2)); tick(1)
+    assert u.mem_read(sym["g_flash_ttl"], 1)[0] > 0, "switching to named track must flash"
+    frames.clear(); fills.clear(); texts.clear()
+    call("ext_ui_draw", BMP, CTRL)
+    assert any("TRACK 3" in s for _, _, s, _, _ in texts), f"flash missing TRACK 3 header: {texts}"
+    # Expire flash
+    tick(16)
+    assert u.mem_read(sym["g_flash_ttl"], 1)[0] == 0, "flash must expire"
+    # Mixer top ribbon shows custom track name while turning knob C (track 3)
+    u.mem_write(g_view, b"\x05")
+    enc(3, 4)
+    frames.clear(); fills.clear(); texts.clear()
+    call("ext_ui_draw", BMP, CTRL)
+    assert any("TRACK 3 SNAR:" in s for _, _, s, _, _ in texts), f"mixer ribbon missing custom name: {texts}"
+    u.mem_write(g_view, b"\x00")
+    print("PASS: Wave 8 mixer M badge + machine tags + custom ribbon + MIDI+SONG rename + switch flash")
 
     print("ALL BOX TEXT, ENCODER, FX VIEW PIXEL AUDIT & LED CLAIM TESTS PASSED!")
 

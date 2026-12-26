@@ -26,6 +26,7 @@
 
 #define KEY_FUNC    1
 #define KEY_TRK     2
+#define KEY_SONG    5   /* Digitone ... / SONG button (MIDI+SONG = Track Rename) */
 #define KEY_SAMPLE  7   /* Digitone VOICE button (MIDI+VOICE = MASHUP entry) */
 #define KEY_TEMPO   8
 #define KEY_YES     12
@@ -96,6 +97,8 @@ extern uint8_t g_pf[8][4];
 extern uint8_t g_pa_over[8];
 extern uint8_t g_plfo[8][2][8];
 extern int  mg_in_mute(void);
+extern uint16_t mg_get_mutes(void);
+extern const char *poly_trk_tag3(uint8_t trk);
 extern void rack_leds_mashup(uint8_t on, uint16_t held); /* mute_groups.c purple trig-key renderer */
 
 struct arp_ui_trk {
@@ -275,6 +278,15 @@ static uint8_t g_pg_led_saved[5];
 static uint8_t g_fx_last_knob = 0xFFu, g_fx_last_knob_ttl;
 static uint8_t g_fs_mounted, g_save_failed;
 static uint8_t g_resync_plg, g_resync_param, g_resync_active, g_seen_cpu2_ready;
+static char g_trk_names[16][6];
+static uint8_t g_ren_trk, g_ren_pool, g_ren_len, g_ren_swallow;
+static uint8_t g_prev_trk = 0xFFu, g_flash_ttl, g_flash_trk;
+static char g_ren_buf[6];
+static uint16_t g_ren_trig_held;
+
+static const char g_ren_words[12][5] = {
+    "KICK","SNAR","HATS","BASS","LEAD","PAD","CHRD","ARP","KEYS","PLCK","VOX","FX"
+};
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
@@ -550,6 +562,13 @@ static uint8_t step_distinct_plugin(const struct rack_fx_hdr *h, uint8_t cur_slo
 }
 
 /* ---- Views Drawing (Shared ui_gfx.c) ----------------------------------- */
+static __attribute__((noinline)) void copy_lvb(char *d, const char *s)
+{
+    int j = 0;
+    while (j < 9 && (d[j] = s[j])) j++;
+    d[j] = 0;
+}
+
 static void fmt_mix_num(int v, char *buf)
 {
     char d[10];
@@ -575,28 +594,23 @@ static int eq_str(const char *a, const char *b)
 
 static int fx_lbl_style(const char *lbl)
 {
+    static const char tbl[] =
+        "\x09TIME\0RATE\0MRAT\0RSPD\0SPD\0PRE\0LEN\0GLID\0LMF\0HMF\0XOVR\0FRQ\0\0"
+        "\x0dMIX\0VOL\0WET\0DRY\0BLND\0LEV1\0\0"
+        "\x0cVERB\0FXV\0AMBI\0\0"
+        "\x0aTILT\0PTCH\0BAL\0LOW\0LMG\0HMG\0HIGH\0BASS\0MTUN\0SWEEP\0\0"
+        "\x02BOST\0GRIT\0FLD\0CRS\0BUZZ\0PROC\0PRES\0DRFT\0\0"
+        "\xff";
+    const uint8_t *p = (const uint8_t *)tbl;
     if (!lbl || lbl[0] == '-') return -1;
-    if (eq_str(lbl, "TIME") || eq_str(lbl, "RATE") || eq_str(lbl, "MRAT") ||
-        eq_str(lbl, "RSPD") || eq_str(lbl, "SPD")  || eq_str(lbl, "PRE")  ||
-        eq_str(lbl, "LEN")  || eq_str(lbl, "GLID") || eq_str(lbl, "LMF")  ||
-        eq_str(lbl, "HMF")  || eq_str(lbl, "XOVR") || eq_str(lbl, "FRQ"))
-        return KN_CLOCK;
-    if (eq_str(lbl, "MIX") || eq_str(lbl, "VOL") ||
-        eq_str(lbl, "WET") || eq_str(lbl, "DRY") || eq_str(lbl, "BLND") ||
-        eq_str(lbl, "LEV1"))
-        return KN_METER_SOL;
-    if (eq_str(lbl, "VERB") || eq_str(lbl, "FXV") || eq_str(lbl, "AMBI"))
-        return KN_METER_DOT;
-    if (eq_str(lbl, "TILT") ||
-        eq_str(lbl, "PTCH") || eq_str(lbl, "BAL")  ||
-        eq_str(lbl, "LOW")  || eq_str(lbl, "LMG")  || eq_str(lbl, "HMG")  ||
-        eq_str(lbl, "HIGH") || eq_str(lbl, "BASS") || eq_str(lbl, "MTUN") ||
-        eq_str(lbl, "SWEEP"))
-        return KN_BIPOLAR;
-    if (eq_str(lbl, "BOST") || eq_str(lbl, "GRIT") || eq_str(lbl, "FLD") ||
-        eq_str(lbl, "CRS")  || eq_str(lbl, "BUZZ") || eq_str(lbl, "PROC") ||
-        eq_str(lbl, "PRES") || eq_str(lbl, "DRFT"))
-        return KN_OVER;
+    while (*p != 0xFFu) {
+        int st = *p++;
+        while (*p) {
+            if (eq_str(lbl, (const char *)p)) return st;
+            while (*p++) {}
+        }
+        p++;
+    }
     return KN_UNI;
 }
 
@@ -616,18 +630,23 @@ static int fx_is_bipolar_param(uint8_t pid, int subpage, int idx)
 
 static void fmt_ribbon_kv(char *out, const char *lbl, const char *val)
 {
-    static const char *const ab[] = {
-        "TRK","TRACK","PRE","PRE-DELAY","DECY","DECAY","FRQ","FREQ","RES","RESO",
-        "SPRD","SPREAD","FDBK","FEEDBACK","DIFF","DIFFUSE","BOST","BOOST",
-        "TRLS","TRAILS","FRZ","FREEZE","ATK","ATTACK","DEC","DECAY",
-        "SUS","SUSTAIN","REL","RELEASE","OVER","OVERDRIVE","PAN","PANNING",
-        "VOL","VOLUME","DEP","DEPTH","SPD","SPEED","RNG","RING","FLD","FOLD",
-        "CRS","CRUSH","WMD","WAVEMODE","LIM","LIMITER","SL","SLOT","FBK","FEEDBACK",
-        "MIX","MIX","MODE","MODE","OUT","OUTPUT","IN","INPUT"
-    };
-    int o = 0, i = 0, a;
-    for (a = 0; a < (int)(sizeof(ab)/sizeof(ab[0])); a += 2)
-        if (eq_str(lbl, ab[a])) { lbl = ab[a + 1]; break; }
+    static const char ab[] =
+        "TRK\0TRACK\0PRE\0PRE-DELAY\0DECY\0DECAY\0FRQ\0FREQ\0RES\0RESO\0"
+        "SPRD\0SPREAD\0FDBK\0FEEDBACK\0DIFF\0DIFFUSE\0BOST\0BOOST\0"
+        "TRLS\0TRAILS\0FRZ\0FREEZE\0ATK\0ATTACK\0DEC\0DECAY\0"
+        "SUS\0SUSTAIN\0REL\0RELEASE\0OVER\0OVERDRIVE\0PAN\0PANNING\0"
+        "VOL\0VOLUME\0DEP\0DEPTH\0SPD\0SPEED\0RNG\0RING\0FLD\0FOLD\0"
+        "CRS\0CRUSH\0WMD\0WAVEMODE\0LIM\0LIMITER\0SL\0SLOT\0FBK\0FEEDBACK\0"
+        "OUT\0OUTPUT\0IN\0INPUT\0";
+    const char *q = ab;
+    int o = 0, i = 0;
+    while (*q) {
+        const char *full = q;
+        while (*full++) {}
+        if (lbl && eq_str(lbl, q)) { lbl = full; break; }
+        q = full;
+        while (*q++) {}
+    }
     if (lbl) while (lbl[i] && o < 14) out[o++] = lbl[i++];
     if (o < 16) out[o++] = ':';
     if (o < 17) out[o++] = ' ';
@@ -782,6 +801,7 @@ static void draw_view_slot_edit(void *bmp, int subpage)
         ui_stock_sidebar_ex(bmp, slbl, "TONE", page_idx, page_cnt, mix100, 100, 0);
         if (!subpage) {
             static const char *const tl[8] = { "RNG","FRQ","LO","HI","FLD","FMD","CRS","CMD" };
+            static const uint8_t tf_k[8] = { 1,2,4,5,7,8,11,10 };
             fmt_mix_num(p[1], vb); ui_stock_knob(bmp, 0, "RNG", vb, p[1], KN_UNI, 0, 0);
             fmt_mix_num(p[2], vb); ui_stock_knob(bmp, 1, "FRQ", vb, p[2], KN_CLOCK, 0, 0);
             ui_draw_curve2_box(bmp, 2, 0, p[4], p[5], CRV2_TILT_EQ);
@@ -792,21 +812,17 @@ static void draw_view_slot_edit(void *bmp, int subpage)
             fmt_mix_num(p[11], vb); ui_stock_knob(bmp, 6, "CRS", vb, p[11], KN_OVER, 0, 0);
             ui_stock_pill(bmp, 7, "CMD", cm[(p[10] * 3) >> 7], p[9] != 0, 0, 0);
             if (g_fx_last_knob < 8u) {
-                live_l = tl[g_fx_last_knob];
-                switch (g_fx_last_knob) {
-                case 0: fmt_mix_num(p[1], lvb); live_v = lvb; break;
-                case 1: fmt_mix_num(p[2], lvb); live_v = lvb; break;
-                case 2: fmt_mix_s((int)p[4] - 64, lvb); live_v = lvb; break;
-                case 3: fmt_mix_s((int)p[5] - 64, lvb); live_v = lvb; break;
-                case 4: fmt_mix_num(p[7], lvb); live_v = lvb; break;
-                case 5: live_v = fm[(p[8] >> 5) & 3u]; break;
-                case 6: fmt_mix_num(p[11], lvb); live_v = lvb; break;
-                default: live_v = cm[(p[10] * 3) >> 7]; break;
-                }
-                ui_hl_label(bmp, g_fx_last_knob);
+                uint8_t k = g_fx_last_knob;
+                live_l = tl[k];
+                if (k == 5u)      live_v = fm[(p[8] >> 5) & 3u];
+                else if (k == 7u) live_v = cm[(p[10] * 3) >> 7];
+                else if (k == 2u || k == 3u) { fmt_mix_s((int)p[tf_k[k]] - 64, lvb); live_v = lvb; }
+                else { fmt_mix_num(p[tf_k[k]], lvb); live_v = lvb; }
+                ui_hl_label(bmp, k);
             }
         } else {
             static const char *const tl[8] = { "WAV","WMD","SPD","DEP","MIX","FBK","LIM","SL" };
+            static const uint8_t tb_k[4] = { 17,18,19,20 };
             int wi = p[16] ? (2 + ((p[15] * 3) >> 7)) : ((p[14] * 2) >> 7);
             if (wi > 4) wi = 4;
             ui_stock_knob(bmp, 0, "WAV", p[13] ? "ON" : "OFF", p[13] ? 127 : 0, KN_TOGGLE, 0, 0);
@@ -821,18 +837,14 @@ static void draw_view_slot_edit(void *bmp, int subpage)
             ui_stock_knob(bmp, 7, "SL",  (sf & SL_F_EN) ? "ON" : "BYP",
                           (sf & SL_F_EN) ? 127 : 0, KN_TOGGLE, 0, 0);
             if (g_fx_last_knob < 8u) {
-                live_l = tl[g_fx_last_knob];
-                switch (g_fx_last_knob) {
-                case 0: live_v = p[13] ? "ON" : "OFF"; break;
-                case 1: live_v = wm[wi]; break;
-                case 2: fmt_mix_num(p[17], lvb); live_v = lvb; break;
-                case 3: fmt_mix_num(p[18], lvb); live_v = lvb; break;
-                case 4: fmt_mix_num(p[19], lvb); live_v = lvb; break;
-                case 5: fmt_mix_num(p[20], lvb); live_v = lvb; break;
-                case 6: live_v = (h->flags & RK_F_LIM_EN) ? "ON" : "OFF"; break;
-                default: live_v = (sf & SL_F_EN) ? "ON" : "BYP"; break;
-                }
-                ui_hl_label(bmp, g_fx_last_knob);
+                uint8_t k = g_fx_last_knob;
+                live_l = tl[k];
+                if (k == 0u)      live_v = p[13] ? "ON" : "OFF";
+                else if (k == 1u) live_v = wm[wi];
+                else if (k == 6u) live_v = (h->flags & RK_F_LIM_EN) ? "ON" : "OFF";
+                else if (k == 7u) live_v = (sf & SL_F_EN) ? "ON" : "BYP";
+                else { fmt_mix_num(p[tb_k[k - 2u]], lvb); live_v = lvb; }
+                ui_hl_label(bmp, k);
             }
         }
         if (live_l) {
@@ -868,27 +880,31 @@ static void draw_view_slot_edit(void *bmp, int subpage)
 
         if (!subpage) {
             int skip01 = 0, skip45 = 0;
+            int cv_idx = -1, cv_col = 0, cv_row = 0, cv_mode = 0;
+            uint8_t cv_p0 = 0, cv_p1 = 0;
+            int cv_s0 = 0, cv_s1 = 0;
+            const char *cv_l0 = 0, *cv_l1 = 0;
             if (pid == FX_HALO && halo_mc != 9u && halo_mc != 10u) {
-                ui_draw_curve2_box(bmp, 0, 0, p[1], p[0], CRV2_ENV_DR);
-                ui_stock_label(bmp, 0, "PRE",  0, 0, 0);
-                ui_stock_label(bmp, 1, "DECY", 0, 0, 0);
-                if (g_fx_last_knob == 0u) { live_l = "PRE";  fmt_mix_num(p[1], lvb); live_v = lvb; }
-                if (g_fx_last_knob == 1u) { live_l = "DECY"; fmt_mix_num(p[0], lvb); live_v = lvb; }
-                skip01 = 1;
+                cv_idx = 0; cv_mode = CRV2_ENV_DR; cv_p0 = p[1]; cv_p1 = p[0];
+                cv_l0 = "PRE"; cv_l1 = "DECY"; skip01 = 1;
             } else if (pid == FX_DJFILTER) {
-                ui_draw_curve2_box(bmp, 0, 0, p[0], p[1], CRV2_RESO_FLT);
-                ui_stock_label(bmp, 0, "SWEEP", 0, 0, 0);
-                ui_stock_label(bmp, 1, "RES",   0, 0, 0);
-                if (g_fx_last_knob == 0u) { live_l = "SWEEP"; fmt_mix_s((int)p[0] - 64, lvb); live_v = lvb; }
-                if (g_fx_last_knob == 1u) { live_l = "RES";   fmt_mix_num(p[1], lvb); live_v = lvb; }
-                skip01 = 1;
+                cv_idx = 0; cv_mode = CRV2_RESO_FLT; cv_p0 = p[0]; cv_p1 = p[1];
+                cv_l0 = "SWEEP"; cv_l1 = "RES"; cv_s0 = 1; skip01 = 1;
             } else if (pid == FX_SONIC_MAX) {
-                ui_draw_curve2_box(bmp, 0, 1, p[4], p[5], CRV2_TILT_EQ);
-                ui_stock_label(bmp, 4, "LOW",  0, 0, 0);
-                ui_stock_label(bmp, 5, "HIGH", 0, 0, 0);
-                if (g_fx_last_knob == 4u) { live_l = "LOW";  fmt_mix_s((int)p[4] - 64, lvb); live_v = lvb; }
-                if (g_fx_last_knob == 5u) { live_l = "HIGH"; fmt_mix_s((int)p[5] - 64, lvb); live_v = lvb; }
-                skip45 = 1;
+                cv_idx = 4; cv_row = 1; cv_mode = CRV2_TILT_EQ; cv_p0 = p[4]; cv_p1 = p[5];
+                cv_l0 = "LOW"; cv_l1 = "HIGH"; cv_s0 = 1; cv_s1 = 1; skip45 = 1;
+            }
+            if (cv_idx >= 0) {
+                ui_draw_curve2_box(bmp, cv_col, cv_row, cv_p0, cv_p1, cv_mode);
+                ui_stock_label(bmp, cv_idx, cv_l0, 0, 0, 0);
+                ui_stock_label(bmp, cv_idx + 1, cv_l1, 0, 0, 0);
+                if (g_fx_last_knob == (uint8_t)cv_idx) {
+                    live_l = cv_l0; live_v = lvb;
+                    if (cv_s0) fmt_mix_s((int)cv_p0 - 64, lvb); else fmt_mix_num(cv_p0, lvb);
+                } else if (g_fx_last_knob == (uint8_t)(cv_idx + 1)) {
+                    live_l = cv_l1; live_v = lvb;
+                    if (cv_s1) fmt_mix_s((int)cv_p1 - 64, lvb); else fmt_mix_num(cv_p1, lvb);
+                }
             }
             for (i = 0; i < 8; i++) {
                 const char *lbl = pd->a_lbl[i];
@@ -923,8 +939,7 @@ static void draw_view_slot_edit(void *bmp, int subpage)
                 else                                fmt_mix_num(p[pi], vb);
                 ui_stock_knob(bmp, i, lbl, vb, p[pi], st_k, 0, 0);
                 if (g_fx_last_knob == (uint8_t)i) {
-                    int j = 0;
-                    while ((lvb[j] = vb[j]) && j < 9) j++;
+                    copy_lvb(lvb, vb);
                     live_l = lbl; live_v = lvb;
                 }
             }
@@ -965,8 +980,7 @@ static void draw_view_slot_edit(void *bmp, int subpage)
                     fmt_mix_num(val, vb);
                     ui_stock_knob(bmp, i, lbl, vb, val, fx_lbl_style(lbl), 0, 0);
                     if (g_fx_last_knob == (uint8_t)i) {
-                        int j = 0;
-                        while ((lvb[j] = vb[j]) && j < 9) j++;
+                        copy_lvb(lvb, vb);
                         live_l = lbl; live_v = lvb;
                     }
                     continue;
@@ -976,8 +990,7 @@ static void draw_view_slot_edit(void *bmp, int subpage)
                 else
                     ui_stock_pill(bmp, i, lbl, txt, act, 0, 0);
                 if (g_fx_last_knob == (uint8_t)i) {
-                    int j = 0;
-                    while ((lvb[j] = txt[j]) && j < 9) j++;
+                    copy_lvb(lvb, txt);
                     live_l = lbl; live_v = lvb;
                 }
             }
@@ -1266,6 +1279,7 @@ struct pat_state {
     uint8_t            plfo[8][2][8];
     uint8_t            ks_t916[132];
     uint8_t            ks_t18[72];
+    char               trk_names[16][6];
 };
 
 struct pat_file_hdr {
@@ -1291,40 +1305,39 @@ static void mk_pat_path(char *out, int32_t slot)
     out[i++] = '.'; out[i++] = 'b'; out[i++] = 'i'; out[i++] = 'n'; out[i] = 0;
 }
 
+static __attribute__((noinline)) void copy_bytes(void *d, const void *s, uint32_t n)
+{
+    uint8_t *dp = (uint8_t *)d;
+    const uint8_t *sp = (const uint8_t *)s;
+    while (n--) *dp++ = *sp++;
+}
+
 static void pat_capture(struct pat_state *p)
 {
     uint32_t i;
-    uint8_t *d = (uint8_t *)&p->hdr, *s = (uint8_t *)g_host->fx_hdr;
-    for (i = 0; i < sizeof(p->hdr); i++) d[i] = s[i];
+    copy_bytes(&p->hdr, g_host->fx_hdr, sizeof(p->hdr));
     p->hdr.flags &= (uint8_t)~RK_F_MASHUP;
     p->hdr.mash_keys = 0u;
     p->global_byp = *g_host->fx_global_byp;
     p->sel_slot   = g_sel_slot;
     for (i = 0; i < 4u; i++) { p->bus_send[i] = g_host->fx_bus_send[i]; p->mg_masks[i] = g_mg_masks[i]; }
-    d = &p->params[0][0]; s = &g_plg_params[0][0];
-    for (i = 0; i < sizeof(p->params); i++) d[i] = s[i];
-    d = (uint8_t *)&p->arp[0]; s = (uint8_t *)&g_arp_ui[0];
-    for (i = 0; i < sizeof(p->arp); i++) d[i] = s[i];
+    copy_bytes(p->params, g_plg_params, sizeof(p->params));
+    copy_bytes(p->arp, g_arp_ui, sizeof(p->arp));
     arp_ui_export_vel(p->arp_vel);
-    for (i = 0; i < 8u; i++) {
-        uint32_t j;
-        for (j = 0; j < 15u; j++) p->px[i][j] = g_px[i][j];
-        p->pxe[i] = g_px_eng[i];
-        for (j = 0; j < 4u; j++) p->pf[i][j] = g_pf[i][j];
-        p->pa_over[i] = g_pa_over[i];
-    }
-    d = &p->plfo[0][0][0]; s = &g_plfo[0][0][0];
-    for (i = 0; i < sizeof(p->plfo); i++) d[i] = s[i];
+    copy_bytes(p->px, g_px, sizeof(p->px));
+    copy_bytes(p->pxe, g_px_eng, sizeof(p->pxe));
+    copy_bytes(p->pf, g_pf, sizeof(p->pf));
+    copy_bytes(p->pa_over, g_pa_over, sizeof(p->pa_over));
+    copy_bytes(p->plfo, g_plfo, sizeof(p->plfo));
     poly_keyscale_export(p->ks_t916, sizeof(p->ks_t916));
     poly_keyscale_t18_export(p->ks_t18);
+    copy_bytes(p->trk_names, g_trk_names, sizeof(g_trk_names));
 }
 
 static void pat_apply(const struct pat_state *p)
 {
     uint32_t i;
-    uint8_t *d = (uint8_t *)g_host->fx_hdr;
-    const uint8_t *s = (const uint8_t *)&p->hdr;
-    for (i = 0; i < sizeof(p->hdr); i++) d[i] = s[i];
+    copy_bytes(g_host->fx_hdr, &p->hdr, sizeof(p->hdr));
     g_host->fx_hdr->flags &= (uint8_t)~RK_F_MASHUP;
     g_host->fx_hdr->mash_keys = 0u;
     *g_host->fx_global_byp = p->global_byp & 1u;
@@ -1333,22 +1346,19 @@ static void pat_apply(const struct pat_state *p)
         g_host->fx_bus_send[i] = p->bus_send[i] & (i == 3u ? 255u : 127u);
         g_mg_masks[i] = p->mg_masks[i];
     }
-    d = &g_plg_params[0][0]; s = &p->params[0][0];
-    for (i = 0; i < sizeof(p->params); i++) d[i] = s[i];
-    d = (uint8_t *)&g_arp_ui[0]; s = (const uint8_t *)&p->arp[0];
-    for (i = 0; i < sizeof(p->arp); i++) d[i] = s[i];
+    copy_bytes(g_plg_params, p->params, sizeof(p->params));
+    copy_bytes(g_arp_ui, p->arp, sizeof(p->arp));
     arp_ui_import_vel(p->arp_vel);
-    for (i = 0; i < 8u; i++) {
-        uint32_t j;
-        for (j = 0; j < 15u; j++) g_px[i][j] = p->px[i][j];
-        g_px_eng[i] = p->pxe[i];
-        for (j = 0; j < 4u; j++) g_pf[i][j] = p->pf[i][j];
-        g_pa_over[i] = p->pa_over[i];
-    }
-    d = &g_plfo[0][0][0]; s = &p->plfo[0][0][0];
-    for (i = 0; i < sizeof(p->plfo); i++) d[i] = s[i] & 127u;
+    copy_bytes(g_px, p->px, sizeof(p->px));
+    copy_bytes(g_px_eng, p->pxe, sizeof(p->pxe));
+    copy_bytes(g_pf, p->pf, sizeof(p->pf));
+    copy_bytes(g_pa_over, p->pa_over, sizeof(p->pa_over));
+    copy_bytes(g_plfo, p->plfo, sizeof(p->plfo));
+    { uint8_t *lp = &g_plfo[0][0][0]; for (i = 0; i < sizeof(g_plfo); i++) lp[i] &= 127u; }
     if (poly_keyscale_import(p->ks_t916, sizeof(p->ks_t916)) != 0) poly_keyscale_reset();
     poly_keyscale_t18_import(p->ks_t18);
+    copy_bytes(g_trk_names, p->trk_names, sizeof(g_trk_names));
+    for (i = 0; i < 16u; i++) g_trk_names[i][5] = 0;
 }
 
 static void pat_reset_defaults(void)
@@ -1366,6 +1376,11 @@ static void pat_reset_defaults(void)
     g_host->fx_bus_send[3] = 0u;
     g_sel_slot = 0u;
     *g_host->fx_global_byp = 0u;
+    {
+        uint8_t *d = (uint8_t *)&g_trk_names[0][0];
+        uint32_t j;
+        for (j = 0; j < sizeof(g_trk_names); j++) d[j] = 0u;
+    }
 }
 
 static void pat_sync_active(void)
@@ -1396,30 +1411,23 @@ void ext_proj_saved(void *block, int32_t slot, int32_t ok)
     if (slot < 0 || slot > 999) return;
     b.magic = PERSIST_MAGIC;
     b.checksum = 0u;
-    dst = (uint8_t *)&b.hdr; src = (uint8_t *)g_host->fx_hdr;
-    for (i = 0; i < sizeof(b.hdr); i++) dst[i] = src[i];
+    copy_bytes(&b.hdr, g_host->fx_hdr, sizeof(b.hdr));
     b.hdr.flags &= (uint8_t)~RK_F_MASHUP;
     b.hdr.mash_keys = 0u;
     b.global_byp = *g_host->fx_global_byp;
     b.sel_slot   = g_sel_slot;
     b.pad[0] = b.pad[1] = 0;
     for (i = 0; i < 4; i++) b.mg_masks[i] = g_mg_masks[i];
-    dst = &b.params[0][0]; src = &g_plg_params[0][0];
-    for (i = 0; i < sizeof(b.params); i++) dst[i] = src[i];
-    dst = (uint8_t *)&b.arp[0]; src = (uint8_t *)&g_arp_ui[0];
-    for (i = 0; i < sizeof(b.arp); i++) dst[i] = src[i];
-    for (i = 0; i < 8u; i++) {
-        uint32_t j;
-        for (j = 0; j < 15u; j++) b.px[i][j] = g_px[i][j];
-        b.pxe[i] = g_px_eng[i];
-        for (j = 0; j < 4u; j++) b.pf[i][j] = g_pf[i][j];
-        b.pa_over[i] = g_pa_over[i];
-    }
+    copy_bytes(b.params, g_plg_params, sizeof(b.params));
+    copy_bytes(b.arp, g_arp_ui, sizeof(b.arp));
+    copy_bytes(b.px, g_px, sizeof(b.px));
+    copy_bytes(b.pxe, g_px_eng, sizeof(b.pxe));
+    copy_bytes(b.pf, g_pf, sizeof(b.pf));
+    copy_bytes(b.pa_over, g_pa_over, sizeof(b.pa_over));
     for (i = LEGACY_FX_COUNT; i < FX_COUNT; i++)
         for (int j = 0; j < 8; j++) b.fx[i-LEGACY_FX_COUNT][j] = g_plg_params[i][j];
-    dst = &b.plfo[0][0][0]; src = &g_plfo[0][0][0];
-    for (i = 0; i < sizeof(b.plfo); i++) dst[i] = src[i];
-    for (i = 0; i < sizeof(b.bus_send); i++) b.bus_send[i] = g_host->fx_bus_send[i];
+    copy_bytes(b.plfo, g_plfo, sizeof(b.plfo));
+    copy_bytes(b.bus_send, (const void *)g_host->fx_bus_send, sizeof(b.bus_send));
     g_save_failed = 1u;
     if (poly_keyscale_export(b.keyscale, sizeof(b.keyscale)) != sizeof(b.keyscale)) return;
     b.checksum = blob_crc(&b, sizeof(b));
@@ -1501,26 +1509,20 @@ void ext_proj_loaded(int32_t slot, int32_t err)
         if (b.checksum != blob_crc(&b, len)) return;
         b.hdr.flags &= (uint8_t)~RK_F_MASHUP;
         b.hdr.mash_keys = 0;
-        dst = (uint8_t *)g_host->fx_hdr; src = (uint8_t *)&b.hdr;
-        for (i = 0; i < sizeof(b.hdr); i++) dst[i] = src[i];
+        copy_bytes(g_host->fx_hdr, &b.hdr, sizeof(b.hdr));
         *g_host->fx_global_byp = b.global_byp & 1u;
         g_sel_slot = b.sel_slot & 3u;
         for (i = 0; i < 4; i++) g_mg_masks[i] = b.mg_masks[i];
-        dst = &g_plg_params[0][0]; src = &b.params[0][0];
-        for (i = 0; i < sizeof(b.params); i++) dst[i] = src[i];
+        copy_bytes(g_plg_params, b.params, sizeof(b.params));
         if (len >= V6_BYTES) {
             for (i = LEGACY_FX_COUNT; i < FX_COUNT; i++)
                 for (int j = 0; j < 8; j++) g_plg_params[i][j] = b.fx[i-LEGACY_FX_COUNT][j] & 127u;
         }
-        dst = (uint8_t *)&g_arp_ui[0]; src = (uint8_t *)&b.arp[0];
-        for (i = 0; i < sizeof(b.arp); i++) dst[i] = src[i];
-        for (i = 0; i < 8u; i++) {
-            uint32_t j;
-            for (j = 0; j < 15u; j++) g_px[i][j] = b.px[i][j];
-            g_px_eng[i] = b.pxe[i];
-            for (j = 0; j < 4u; j++) g_pf[i][j] = b.pf[i][j];
-            g_pa_over[i] = b.pa_over[i];
-        }
+        copy_bytes(g_arp_ui, b.arp, sizeof(b.arp));
+        copy_bytes(g_px, b.px, sizeof(b.px));
+        copy_bytes(g_px_eng, b.pxe, sizeof(b.pxe));
+        copy_bytes(g_pf, b.pf, sizeof(b.pf));
+        copy_bytes(g_pa_over, b.pa_over, sizeof(b.pa_over));
         if (len >= V6_BYTES && poly_keyscale_import(b.keyscale, sizeof(b.keyscale)) != 0)
             poly_keyscale_reset();
         if (len >= V7_BYTES) {
@@ -1616,8 +1618,8 @@ static void draw_view_mixer(void *bmp, int page2)
 {
     void *proj = page2 ? 0 : FW_GET_PROJECT();
     void *set  = proj ? FW_GET_SETTINGS(proj) : 0;
+    uint16_t mutes = mg_get_mutes();
     int i, vols[8];
-    char rib[24];
 
     ui_stock_sidebar(bmp, "MIX", page2 ? "9-16" : "1-8", page2 ? 2 : 1, 2, -1, 0);
     for (i = 0; i < 8; i++) {
@@ -1630,29 +1632,32 @@ static void draw_view_mixer(void *bmp, int page2)
     }
 
     if (g_fx_last_knob < 8u) {
-        int trk = (page2 ? 9 : 1) + (int)g_fx_last_knob;
+        int tidx = (page2 ? 8 : 0) + (int)g_fx_last_knob;
         char vb[8];
         fmt_mix_num(vols[g_fx_last_knob], vb);
-        fw_textf(bmp, fw_font5, 25, 57, 100, "TRACK %d VOL: %s", trk, vb);
+        fw_textf(bmp, fw_font5, 25, 57, 100, "TRACK %d %s: %s", tidx + 1,
+                 g_trk_names[tidx][0] ? g_trk_names[tidx] : "VOL", vb);
         fw_fillrect(bmp, 22, 56, 127, 63, -1);
     } else {
         ui_fx_header(bmp, "MIX", page2 ? "T9-T16" : "T1-T8", page2 ? 2 : 1, 2, -1, 0, 0);
     }
-    (void)rib;
 
     for (i = 0; i < 8; i++) {
         int x0 = 26 + i * 13;
+        int tidx = (page2 ? 8 : 0) + i;
+        int muted = (mutes & (uint16_t)(1u << tidx)) != 0;
         int lv = vols[i];
-        int fh = (lv * 31) / 127;
+        int fh = (lv * 26) / 127;
         char lb[4], vb[8];
         if (!page2) { lb[0] = (char)('1' + i); lb[1] = 0; }
         else if (i == 0) { lb[0] = '9'; lb[1] = 0; }
         else { lb[0] = '1'; lb[1] = (char)('0' + (i - 1)); lb[2] = 0; }
-        fmt_mix_num(lv, vb);
+        if (muted) { vb[0] = 'M'; vb[1] = 0; }
+        else       fmt_mix_num(lv, vb);
 
-        fw_framerect(bmp, x0, 18, x0 + 6, 51, 1);
-        if (fh > 0) fw_fillrect(bmp, x0 + 1, 19, x0 + 5, 19 + fh, 1);
-        else        ui_text_fit_center(bmp, x0, x0 + 6, 32, "M");
+        ui_text_fit_center(bmp, x0 - 3, x0 + 9, 47, poly_trk_tag3((uint8_t)tidx));
+        fw_framerect(bmp, x0, 17, x0 + 6, 45, 1);
+        if (!muted && fh > 0) fw_fillrect(bmp, x0 + 1, 18, x0 + 5, 18 + fh, 1);
         if (g_fx_last_knob == (uint8_t)i) {
             fw_fillrect(bmp, x0 - 2, 1, x0 + 8, 15, 0);
             ui_text_fit_center(bmp, x0 - 2, x0 + 8, 9, lb);
@@ -1663,6 +1668,36 @@ static void draw_view_mixer(void *bmp, int page2)
             ui_text_fit_center(bmp, x0 - 2, x0 + 8, 2, vb);
         }
     }
+}
+
+static void ren_copy_word(const char *s)
+{
+    uint8_t i = 0;
+    while (s[i] && i < 5u) { g_ren_buf[i] = s[i]; i++; }
+    g_ren_buf[i] = 0;
+    g_ren_len = i;
+}
+
+static void __attribute__((noinline)) draw_view_rename(void *bmp)
+{
+    char disp[8];
+    int i, r, c;
+    fw_textf(bmp, fw_font5, 3, 57, 120, "RENAME TRACK %d", (int)g_ren_trk + 1);
+    fw_fillrect(bmp, 0, 56, 127, 63, -1);
+    for (i = 0; i < (int)g_ren_len; i++) disp[i] = g_ren_buf[i];
+    if (g_ren_len < 5u) disp[i++] = '_';
+    disp[i] = 0;
+    fw_framerect(bmp, 16, 38, 111, 53, 1);
+    ui_draw_text2x_center(bmp, 18, 109, 41, disp);
+    for (i = 0; i < 12; i++) {
+        r = i >> 2;
+        c = i & 3;
+        int x0 = 4 + c * 30, y0 = 28 - r * 8;
+        fw_framerect(bmp, x0, y0, x0 + 28, y0 + 6, 1);
+        ui_text_fit_center(bmp, x0 + 1, x0 + 27, y0 + 1, g_ren_words[i]);
+        if (i == (int)g_ren_pool) fw_fillrect(bmp, x0 + 1, y0 + 1, x0 + 27, y0 + 5, -1);
+    }
+    ui_text_fit_center(bmp, 0, 127, 2, "1-16:A-P F+1-10:Q-Z F16:BS");
 }
 
 void ext_ui_tick(void *ctrl)
@@ -1697,6 +1732,23 @@ void ext_ui_tick(void *ctrl)
     poly_ui_tick();
     arp_ui_tick();
     pat_sync_active();
+    {
+        int32_t at = (*(volatile int32_t *)0x4197c6b4u);
+        if (at >= 0 && at < 16) {
+            if (g_prev_trk == 0xFFu) g_prev_trk = (uint8_t)at;
+            else if ((uint8_t)at != g_prev_trk) {
+                g_prev_trk = (uint8_t)at;
+                if (g_view == 0u && g_trk_names[at][0]) {
+                    g_flash_trk = (uint8_t)at;
+                    g_flash_ttl = 14u;
+                    g_ui_dirty = 1u;
+                }
+            }
+        }
+        if (g_flash_ttl > 0u) {
+            if (--g_flash_ttl == 0u || g_view == 0u) g_ui_dirty = 1u;
+        }
+    }
     if (g_ui_dirty || (g_view != 0 &&
         ((g_view == 1u || g_view == 4u) ? ((g_tick_cnt & 3u) == 0u) :
          (g_fx_last_knob_ttl &&
@@ -1735,8 +1787,13 @@ int32_t ext_ui_key(void *brain, void *event)
 
     if (kid == KEY_FUNC) { g_func_held = (uint8_t)(down ? 1u : 0u); return 0; }
     if (!h) return 0;
+    if (down && g_flash_ttl > 0u) { g_flash_ttl = 0u; g_ui_dirty = 1u; }
     if (kid >= KEY_TRIG1 && kid < KEY_TRIG1 + 16) {
         uint16_t bit = (uint16_t)(1u << (kid - KEY_TRIG1));
+        if (g_ren_trig_held & bit) {
+            if (!down) g_ren_trig_held &= (uint16_t)~bit;
+            return 1;
+        }
         if (g_mash_held & bit) {
             if (!down) {
                 g_mash_held &= (uint16_t)~bit;
@@ -1752,6 +1809,25 @@ int32_t ext_ui_key(void *brain, void *event)
             g_ui_dirty = 1u;
             return 1;
         }
+    }
+    /* Track Rename entry: hold MIDI (TRK) + press SONG (...). Runs BEFORE auto-close. */
+    if (kid == KEY_SONG && down && !(flags & KF_REPEAT)) {
+        if (FW_IS_KEY_DOWN(KEY_TRK) && !g_kb_open && !mg_in_mute()) {
+            int32_t at = (*(volatile int32_t *)0x4197c6b4u);
+            g_ren_trk = (uint8_t)clampi((int)at, 0, 15);
+            ren_copy_word(g_trk_names[g_ren_trk]);
+            g_ren_pool = 0u;
+            for (int wi = 0; wi < 12; wi++)
+                if (eq_str(g_ren_buf, g_ren_words[wi])) { g_ren_pool = (uint8_t)wi; break; }
+            g_ren_swallow = 1u;
+            g_view = 8u;
+            g_ui_dirty = 1u;
+            return 1;
+        }
+    }
+    if (!down && kid == KEY_SONG && g_ren_swallow) {
+        g_ren_swallow = 0u;
+        return 1;
     }
     /* MASHUP entry: hold MIDI (TRK) + press VOICE (SAMPLE). KEY_SAMPLE sits inside the
      * KEY_TRK..KEY_TEMPO auto-close range below, so this runs BEFORE g_view==0 handling. */
@@ -1864,6 +1940,44 @@ int32_t ext_ui_key(void *brain, void *event)
         g_view = 0u; g_ui_dirty = 1u; update_leds();
         return 0; /* auto-close & pass through to Digitakt */
     }
+    if (g_view == 8u) {
+        if (kid == KEY_NO) { g_view = 0u; g_ui_dirty = 1u; return 1; }
+        if (kid == KEY_YES) {
+            int j;
+            for (j = 0; j < 5; j++) g_trk_names[g_ren_trk][j] = (j < (int)g_ren_len) ? g_ren_buf[j] : 0;
+            g_trk_names[g_ren_trk][5] = 0;
+            g_pat_used[g_cur_pat & 127u] = 1u;
+            g_flash_trk = g_ren_trk;
+            g_flash_ttl = g_ren_len ? 14u : 0u;
+            g_view = 0u;
+            g_ui_dirty = 1u;
+            return 1;
+        }
+        if (kid == KEY_LEFT || kid == KEY_RIGHT) {
+            g_ren_pool = (uint8_t)((g_ren_pool + (kid == KEY_LEFT ? 11u : 1u)) % 12u);
+            ren_copy_word(g_ren_words[g_ren_pool]);
+            g_ui_dirty = 1u; return 1;
+        }
+        if (kid == KEY_UP || kid == KEY_DOWN) {
+            g_ren_pool = (uint8_t)((g_ren_pool + (kid == KEY_UP ? 8u : 4u)) % 12u);
+            ren_copy_word(g_ren_words[g_ren_pool]);
+            g_ui_dirty = 1u; return 1;
+        }
+        if (kid >= KEY_TRIG1 && kid < KEY_TRIG1 + 16 && !(flags & KF_REPEAT)) {
+            int ti = kid - KEY_TRIG1;
+            g_ren_trig_held |= (uint16_t)(1u << ti);
+            if (func) {
+                if (ti < 10 && g_ren_len < 5u) { g_ren_buf[g_ren_len++] = (char)('Q' + ti); g_ren_buf[g_ren_len] = 0; }
+                else if (ti == 14) { g_ren_len = 0u; g_ren_buf[0] = 0; }
+                else if (ti == 15 && g_ren_len > 0u) { g_ren_buf[--g_ren_len] = 0; }
+            } else if (g_ren_len < 5u) {
+                g_ren_buf[g_ren_len++] = (char)('A' + ti);
+                g_ren_buf[g_ren_len] = 0;
+            }
+            g_ui_dirty = 1u; return 1;
+        }
+        return 1;
+    }
     if (g_view == 5u || g_view == 6u) {
         if (kid == KEY_NO) { g_view = 0u; g_ui_dirty = 1u; update_leds(); return 1; }
         if (kid == KEY_LEFT || kid == KEY_RIGHT || kid == KEY_UP || kid == KEY_DOWN) {
@@ -1940,7 +2054,7 @@ int32_t ext_ui_enc(void *brain, void *event)
     int knob, raw, pushed, is_pushed, is_disc, d;
     (void)brain;
     if (!g_host) return 0;
-    if (g_view == 7u) return 1;
+    if (g_view == 7u || g_view == 8u) return 1;
     if (g_view == 0u) {
         int32_t r = poly_ui_enc(brain, event);
         if (r) { g_pat_used[g_cur_pat & 127u] = 1u; g_ui_dirty = 1u; }
@@ -2004,6 +2118,26 @@ void ext_ui_draw(void *bmp, void *ctrl)
     scan_kb(ctrl);
     if (!g_host) return;
     if (g_view == 0u) {
+        if (g_flash_ttl > 0u && g_trk_names[g_flash_trk][0]) {
+            char hdr[20];
+            fw_fillrect(bmp, 0, 0, 127, 63, 0);
+            fw_framerect(bmp, 4, 9, 123, 54, 1);
+            fw_framerect(bmp, 6, 11, 121, 52, 1);
+            {
+                int o = 0, j = 0;
+                const char *pfx = "TRACK ";
+                const char *tg = poly_trk_tag3(g_flash_trk);
+                while (pfx[j]) hdr[o++] = pfx[j++];
+                if (g_flash_trk + 1u >= 10u) hdr[o++] = (char)('0' + ((g_flash_trk + 1u) / 10u));
+                hdr[o++] = (char)('0' + ((g_flash_trk + 1u) % 10u));
+                hdr[o++] = ' '; hdr[o++] = '-'; hdr[o++] = ' ';
+                j = 0; while (tg[j] && o < 19) hdr[o++] = tg[j++];
+                hdr[o] = 0;
+            }
+            ui_text_fit_center(bmp, 8, 119, 41, hdr);
+            ui_draw_text2x_center(bmp, 8, 119, 19, g_trk_names[g_flash_trk]);
+            return;
+        }
         poly_ui_draw(bmp, ctrl);
         return;
     }
@@ -2014,6 +2148,7 @@ void ext_ui_draw(void *bmp, void *ctrl)
     else if (g_view == 4u) arp_ui_draw(bmp);
     else if (g_view == 5u) draw_view_mixer(bmp, 0);
     else if (g_view == 6u) draw_view_mixer(bmp, 1);
+    else if (g_view == 8u) draw_view_rename(bmp);
     else if (g_view == 7u) {
         uint16_t keys = g_host->fx_hdr->mash_keys;
         int i;

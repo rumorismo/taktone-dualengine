@@ -145,9 +145,15 @@ static const uint16_t g_dig3x5[10] = {
     0x7BCFu  /* 9: 111 101 111 001 111 */
 };
 
-static void ui_draw_dig2x(void *bmp, int x, int y, int d)
+static const uint16_t g_alpha3x5[26] = {
+    0x2BEDu, 0x6BEEu, 0x3923u, 0x6B6Eu, 0x79A7u, 0x79A4u, 0x396Bu,
+    0x5BEDu, 0x7497u, 0x126Au, 0x5BADu, 0x4927u, 0x5FEDu, 0x5DDDu,
+    0x2B6Au, 0x6BA4u, 0x2B59u, 0x6BADu, 0x388Eu, 0x7492u, 0x5B6Fu,
+    0x5B6Au, 0x5BFDu, 0x5AADu, 0x5A92u, 0x72A7u
+};
+
+static void ui_draw_g3x5_2x(void *bmp, int x, int y, uint16_t g)
 {
-    uint16_t g = g_dig3x5[d % 10];
     int r, c;
     for (r = 0; r < 5; r++) {
         int py = y + (4 - r) * 2;
@@ -156,6 +162,26 @@ static void ui_draw_dig2x(void *bmp, int x, int y, int d)
                 fw_fillrect(bmp, x + c * 2, py, x + c * 2 + 1, py + 1, 1);
             }
         }
+    }
+}
+
+static void ui_draw_dig2x(void *bmp, int x, int y, int d)
+{
+    ui_draw_g3x5_2x(bmp, x, y, g_dig3x5[d % 10]);
+}
+
+void ui_draw_text2x_center(void *bmp, int x_l, int x_r, int y, const char *s)
+{
+    int len = 0, i, x;
+    if (!s) return;
+    while (s[len] && len < 12) len++;
+    x = x_l + ((x_r - x_l + 1) - (len * 8 - 2)) / 2;
+    for (i = 0; i < len; i++, x += 8) {
+        uint8_t ch = (uint8_t)s[i];
+        if (ch >= 'A' && ch <= 'Z')      ui_draw_g3x5_2x(bmp, x, y, g_alpha3x5[ch - 'A']);
+        else if (ch >= 'a' && ch <= 'z') ui_draw_g3x5_2x(bmp, x, y, g_alpha3x5[ch - 'a']);
+        else if (ch >= '0' && ch <= '9') ui_draw_g3x5_2x(bmp, x, y, g_dig3x5[ch - '0']);
+        else if (ch == '_')              fw_fillrect(bmp, x, y, x + 5, y + 1, 1);
     }
 }
 
@@ -347,22 +373,18 @@ void ui_stock_knob(void *bmp, int idx, const char *lbl, const char *val_txt,
     int v     = g_clamp(v0_127, 0, 127);
     int32_t v88 = (int32_t)v << 8;
 
-    switch (style) {
-    case KN_ENV:       FW_DRAW_KNOB_ENV(v88, bmp, x, y_gfx);     break;
-    case KN_OVER:      FW_DRAW_KNOB_OVER(v88, bmp, x, y_gfx);    break;
-    case KN_SEND:      FW_DRAW_KNOB_SEND(v88, bmp, x, y_gfx);    break;
-    case KN_PAN:       FW_DRAW_KNOB_PAN(v88, bmp, x, y_gfx);     break;
-    case KN_VOL:       FW_DRAW_KNOB_VOL(v88, bmp, x, y_gfx);     break;
-    case KN_FTYPE:     FW_DRAW_KNOB_FTYPE(v88, bmp, x, y_gfx);   break;
-    case KN_PAN_ALT:   FW_DRAW_KNOB_PAN_ALT(v88, bmp, x, y_gfx); break;
-    case KN_VSLIDE:    FW_DRAW_KNOB_VSLIDE(v88, bmp, x, y_gfx);  break;
-    case KN_CLOCK:     ui_draw_clock_dial(bmp, x, y_gfx, v);     break;
-    case KN_BIPOLAR:   ui_draw_bipolar_dial(bmp, x, y_gfx, v);   break;
-    case KN_TOGGLE:    ui_draw_toggle_pill(bmp, x, y_gfx, v >= 64); break;
-    case KN_METER_DOT: ui_draw_meter_bar(bmp, x, y_gfx, v, 1);   break;
-    case KN_METER_SOL: ui_draw_meter_bar(bmp, x, y_gfx, v, 0);   break;
-    default:           FW_DRAW_KNOB_UNI(v88, bmp, x, y_gfx);     break;
-    }
+    static const uint32_t kfn[9] = {
+        0x4005ffd4u, 0x400609ceu, 0x4006003cu, 0x400603e0u,
+        0x400608acu, 0x40060392u, 0x40060740u, 0x40060932u, 0x40060ad2u
+    };
+    if ((unsigned)style < 9u) {
+        ((fw_knob_gfx_fn)kfn[style])(0, v88, bmp, x, y_gfx, 0);
+    } else if (style == KN_CLOCK)     ui_draw_clock_dial(bmp, x, y_gfx, v);
+    else if (style == KN_BIPOLAR)     ui_draw_bipolar_dial(bmp, x, y_gfx, v);
+    else if (style == KN_TOGGLE)      ui_draw_toggle_pill(bmp, x, y_gfx, v >= 64);
+    else if (style == KN_METER_DOT)   ui_draw_meter_bar(bmp, x, y_gfx, v, 1);
+    else if (style == KN_METER_SOL)   ui_draw_meter_bar(bmp, x, y_gfx, v, 0);
+    else                              FW_DRAW_KNOB_UNI(v88, bmp, x, y_gfx);
 
     if (show_val && val_txt) {
         ui_text_fit_center(bmp, x - 2, x + 20, y_txt, val_txt);
@@ -566,15 +588,6 @@ void ui_draw_oem_flt_adsr(void *bmp, int a, int d, int s, int r)
                      (int32_t)g_clamp(r, 0, 127) << 8);
 }
 
-void ui_draw_oem_bandpass(void *bmp, int col, int row, int hpf0_127, int lpf0_127)
-{
-    int hpf = g_clamp(hpf0_127, 0, 127);
-    int lpf = g_clamp(lpf0_127, hpf, 127);
-    int32_t hpf_q15 = (hpf * 32767) / 127;
-    int32_t wid_q15 = ((lpf - hpf) * 32767) / 127;
-    FW_DRAW_BANDPASS(bmp, g_clamp(col, 0, 2), row ? 1 : 0, hpf_q15, wid_q15);
-}
-
 static void ui_dither_under(void *bmp, int x, int y0, int y_top, int y1)
 {
     int yy;
@@ -606,8 +619,8 @@ void ui_draw_curve2_box(void *bmp, int col, int row, int p0_127, int p1_127, int
 
     if (mode == CRV2_HP_LP) {
         int lo = p0, hi = p1 < lo ? lo : p1;
-        int xa = ix0 + 4 + (lo * (iw - 10)) / 127;
-        int xb = ix0 + 6 + (hi * (iw - 10)) / 127;
+        int xa = ix0 + 4 + (lo * 36) / 127;
+        int xb = ix0 + 6 + (hi * 36) / 127;
         int xal = xa - 5 < ix0 ? ix0 : xa - 5;
         int xbr = xb + 5 > ix1 ? ix1 : xb + 5;
         int yp = iy1 - 2;
@@ -630,8 +643,8 @@ void ui_draw_curve2_box(void *bmp, int col, int row, int p0_127, int p1_127, int
         }
     } else if (mode == CRV2_ENV_DR) {
         /* p0 = attack/pre-delay (0..127), p1 = decay/length (0..127) */
-        int xa = ix0 + 1 + (p0 * (iw / 3)) / 127;
-        int xd = xa + 4 + (p1 * (iw - (xa - ix0) - 5)) / 127;
+        int xa = ix0 + 1 + (p0 * 15) / 127;
+        int xd = xa + 4 + (p1 * (41 - (xa - ix0))) / 127;
         int yp = iy1 - 2;
         if (xd > ix1) xd = ix1;
         py = iy0;
@@ -653,17 +666,17 @@ void ui_draw_curve2_box(void *bmp, int col, int row, int p0_127, int p1_127, int
         ui_oem_node(bmp, xa, yp);
     } else if (mode == CRV2_TILT_EQ) {
         /* Bipolar low (p0) / high (p1) tilt shelf with center dashed 0 dB line */
-        int ymid = iy0 + ih / 2;
-        int ylo = ymid + ((p0 - 64) * (ih / 2 - 1)) / 64;
-        int yhi = ymid + ((p1 - 64) * (ih / 2 - 1)) / 64;
+        int ymid = iy0 + 7;
+        int ylo = ymid + (((p0 - 64) * 6) >> 6);
+        int yhi = ymid + (((p1 - 64) * 6) >> 6);
         for (x = ix0; x <= ix1; x += 2) ui_px(bmp, x, ymid, 1);
         py = ylo;
         for (x = ix0; x <= ix1; x++) {
             int t = x - ix0;
             int y;
-            if (t < iw / 3)      y = ylo;
-            else if (t > (iw * 2) / 3) y = yhi;
-            else                 y = ylo + ((yhi - ylo) * (t - iw / 3)) / ((iw * 2) / 3 - iw / 3);
+            if (t < 15)      y = ylo;
+            else if (t > 30) y = yhi;
+            else             y = ylo + ((yhi - ylo) * (t - 15)) / 15;
             if (y > ymid)      ui_dither_under(bmp, x, ymid + 1, y - 1, iy1);
             else if (y < ymid) ui_dither_under(bmp, x, y + 1, ymid - 1, iy1);
             ui_line(bmp, x > ix0 ? x - 1 : x, py, x, y);
@@ -671,9 +684,9 @@ void ui_draw_curve2_box(void *bmp, int col, int row, int p0_127, int p1_127, int
         }
     } else if (mode == CRV2_RESO_FLT) {
         /* Cutoff p0 + resonance bump p1 with dotted fill */
-        int xc = ix0 + 3 + (p0 * (iw - 8)) / 127;
-        int ypass = iy0 + ih / 2;
-        int ypk = ypass + (p1 * (ih / 2 - 1)) / 127;
+        int xc = ix0 + 3 + (p0 * 38) / 127;
+        int ypass = iy0 + 7;
+        int ypk = ypass + (p1 * 6) / 127;
         py = ypass;
         for (x = ix0; x <= ix1; x++) {
             int y;
@@ -687,49 +700,21 @@ void ui_draw_curve2_box(void *bmp, int col, int row, int p0_127, int p1_127, int
         }
     } else {
         /* CRV2_WAVE: compact triangle/sine-like mod wave preview (p0=rate, p1=depth) */
-        int ymid = iy0 + ih / 2;
-        int amp = (p1 * (ih / 2 - 1)) / 127;
+        int ymid = iy0 + 7;
+        int amp = (p1 * 6) / 127;
         int cyc = 1 + (p0 * 3) / 127; /* 1..4 cycles across box */
-        int span = iw / cyc;
+        int span = 46 / cyc;
         if (span < 4) span = 4;
         for (x = ix0; x <= ix1; x += 2) ui_px(bmp, x, ymid, 1);
         py = ymid;
         for (x = ix0; x <= ix1; x++) {
-            int ph = ((x - ix0) % span) * 16 / span; /* 0..15 */
+            int ph = (((x - ix0) % span) << 4) / span; /* 0..15 */
             int s = (ph < 4) ? ph : (ph < 12 ? 8 - ph : ph - 16); /* -4..+4 */
-            int y = ymid + (s * amp) / 4;
+            int y = ymid + ((s * amp) >> 2);
             ui_line(bmp, x > ix0 ? x - 1 : x, py, x, y);
             py = y;
         }
     }
-}
-
-/* Compact 2-column 4-band EQ curve box (e.g. G-EQ LOW/LMG/HMG/HIGH) clearing x=21 */
-void ui_draw_eq4_box(void *bmp, int col, int row, int p0_127, int p1_127, int p2_127, int p3_127)
-{
-    int c  = g_clamp(col, 0, 2);
-    int x0 = 23 + 26 * c;
-    int x1 = x0 + 48;
-    int y0 = row ? 7 : 34;
-    int y1 = y0 + 16;
-    int ymid = y0 + 8;
-    int bx[4], by[4], i, x;
-    int vals[4];
-    vals[0] = g_clamp(p0_127, 0, 127);
-    vals[1] = g_clamp(p1_127, 0, 127);
-    vals[2] = g_clamp(p2_127, 0, 127);
-    vals[3] = g_clamp(p3_127, 0, 127);
-    fw_fillrect(bmp, x0, y0, x1, y1, 0);
-    fw_framerect(bmp, x0, y0, x1, y1, 1);
-    for (x = x0 + 1; x < x1; x += 2) ui_px(bmp, x, ymid, 1);
-    for (i = 0; i < 4; i++) {
-        bx[i] = x0 + 6 + i * 12;
-        by[i] = ymid + ((vals[i] - 64) * 6) / 64;
-    }
-    ui_line(bmp, x0 + 1, by[0], bx[0], by[0]);
-    for (i = 0; i < 3; i++) ui_line(bmp, bx[i], by[i], bx[i + 1], by[i + 1]);
-    ui_line(bmp, bx[3], by[3], x1 - 1, by[3]);
-    for (i = 0; i < 4; i++) ui_oem_node(bmp, bx[i], by[i]);
 }
 
 void ui_draw_oem_flt_curve(void *bmp, int ftype, int freq, int res)
@@ -853,11 +838,6 @@ void ui_header_vu(void *bmp, const char *title, int page_idx, int page_cnt,
     else if (byp)  fw_textf(bmp, fw_font5, 115, 57, 24, "BYP");
     else           fw_textf(bmp, fw_font5, c >= 10 ? 105 : 109, 57, 32, "C2:%d%%", c);
     fw_fillrect(bmp, 0, 56, 127, 63, -1);
-}
-
-void ui_header(void *bmp, const char *title, int page_idx, int page_cnt, int cpu_pct, int fault, int byp)
-{
-    ui_header_vu(bmp, title, page_idx, page_cnt, cpu_pct, -1, fault, byp);
 }
 
 /* Visual 4-slot FX Rack node (taller y0..y1 supported; freeze dot separated above top border):

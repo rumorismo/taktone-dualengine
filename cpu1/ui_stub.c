@@ -38,6 +38,7 @@ static void ensure_ext_init(void)
     g_host_api.poly_enabled_mask = &g_poly_enabled_mask;
     g_host_api.keyscale_set      = keyscale_resident_set;
     g_host_api.keyscale_t18_set  = keyscale_t18_resident_set;
+    g_host_api.track_machines    = core_track_machine;
     ((ext_init_fn)EXT_FN_UI_INIT)(&g_host_api);
 }
 

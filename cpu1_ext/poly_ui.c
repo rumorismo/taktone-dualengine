@@ -578,6 +578,26 @@ void poly_ui_init(const struct ext_host_api *api)
     }
 }
 
+/* 3-char machine tag for 16-Track Mixer (T1-8 from core_track_machine, T9-16 from g_eng_short) */
+const char *poly_trk_tag3(uint8_t trk)
+{
+    static const uint8_t m_id[] = { 0,1,2,3, 7,8,9, 20,21,22,23,24,25,26, 27,28,29, 33,34,35,36, 69,90 };
+    static const char m_tag[][4] = {
+        "1SH","WRP","RPT","SLC", "SOP","STR","DTF",
+        "SIN","NOI","SAW","PLS","ENS","VOX","PSN",
+        "MAC","CRD","101", "DWV","ZBN","UND","VLN", "OB1","LYR"
+    };
+    if (trk >= 8u && trk < 16u) return g_eng_short[track_poly_engine((uint8_t)(trk - 8u))];
+    if (trk < 8u && g_host && g_host->track_machines) {
+        uint8_t id = g_host->track_machines[trk];
+        uint8_t i;
+        for (i = 0; i < (uint8_t)sizeof(m_id); i++)
+            if (m_id[i] == id) return m_tag[i];
+        return "SMP";
+    }
+    return "1SH";
+}
+
 /* LED renderer query used by mute_groups.c KeyboardView/PatternGridView hooks:
  * 1 when track (0..15) is a MIDI track 9..16 with an armed KEYSCALE source. */
 int poly_keyscale_armed(int32_t trk)
