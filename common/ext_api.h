@@ -28,6 +28,8 @@ struct ext_host_api {
     void (*keyscale_t18_set)(uint8_t targets, const int8_t tr[8]);
     /* T1-T8 live core_track_machine[8] table pointer (for 16-Track Mixer tags). */
     const uint8_t *track_machines;
+    /* T9-T16 per-step 4-note chord table (0=empty, 1..128=MIDI note 0..127), read by ev_fire_notes. */
+    uint8_t (*step_chords)[64][4];
 };
 
 /* Fixed-address entry points implemented in cpu1_ext (0x43500000) */

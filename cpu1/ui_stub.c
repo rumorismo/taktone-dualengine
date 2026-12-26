@@ -16,6 +16,7 @@ extern volatile uint8_t   g_poly_ch_to_mt[16];
 extern volatile uint8_t   g_poly_enabled_mask;
 extern void keyscale_resident_set(uint8_t source_mt, const struct keyscale_cfg *cfg);
 extern void keyscale_t18_resident_set(uint8_t targets, const int8_t tr[8]);
+extern uint8_t g_step_chords[8][64][4];
 extern void rack_push_delta(uint8_t op, uint8_t p1, uint8_t p2, uint8_t p3);
 
 static struct ext_host_api g_host_api;
@@ -39,6 +40,7 @@ static void ensure_ext_init(void)
     g_host_api.keyscale_set      = keyscale_resident_set;
     g_host_api.keyscale_t18_set  = keyscale_t18_resident_set;
     g_host_api.track_machines    = core_track_machine;
+    g_host_api.step_chords       = g_step_chords;
     ((ext_init_fn)EXT_FN_UI_INIT)(&g_host_api);
 }
 

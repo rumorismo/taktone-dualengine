@@ -38,6 +38,7 @@ static int8_t g_keyscale_shift;
 static uint8_t g_keyscale_note_map[8][128];
 volatile uint8_t g_ks_t18_targets = 0u;
 volatile int8_t  g_ks_t18_tr[8];
+uint8_t g_step_chords[8][64][4]; /* 0=empty/untouched, 1..128=MIDI note 0..127 */
 
 uint8_t ks_t18_apply_note(uint8_t t, uint8_t note)
 {
@@ -48,10 +49,20 @@ uint8_t ks_t18_apply_note(uint8_t t, uint8_t note)
     return keyscale_note(note, shift, g_keyscale.root, g_keyscale.scale_mask);
 }
 
-/* seq-events hook: transposes BOTH stock samples and CPU2 synths on T1-T8 cleanly! */
+/* seq-events hook: T1-T8 KeyScale transpose + T9-T16 custom Step-Chord overlay. */
 void ks_fire_notes(int32_t track, int32_t step, int8_t notes[4])
 {
-    (void)step;
+    if (track >= 8 && track < 16 && step >= 0 && step < 64) {
+        const uint8_t *c = g_step_chords[track - 8][step];
+        if (c[0]) {
+            int base = (int)c[0] - 1;
+            notes[0] = (int8_t)base;
+            notes[1] = c[1] ? (int8_t)(((int)c[1] - 1) - base) : 0;
+            notes[2] = c[2] ? (int8_t)(((int)c[2] - 1) - base) : 0;
+            notes[3] = c[3] ? (int8_t)(((int)c[3] - 1) - base) : 0;
+        }
+        return;
+    }
     if (!g_keyscale.enabled || track < 0 || track >= 8) return;
     if (!(g_ks_t18_targets & (1u << track)) || notes[0] < 0) return;
     notes[0] = (int8_t)ks_t18_apply_note((uint8_t)track, (uint8_t)notes[0]);

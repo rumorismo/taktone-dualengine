@@ -942,6 +942,38 @@ def main():
     u.mem_write(g_view, b"\x00")
     print("PASS: Wave 8+10 mixer M badge + FUNC+TRIG mute + LEVEL + Rack D + rename + switch flash + yellow KSCL")
 
+    # =========================================================================
+    # 7. WAVE 11: Step-Chord editor (hold TRIG + ADD NOTE/ARP on T9-T16)
+    # =========================================================================
+    CHORD_BUF = 0x4110A000
+    u.mem_write(CHORD_BUF, bytes(8 * 64 * 4))
+    u.mem_write(API + 14 * 4, words(CHORD_BUF))  # step_chords slot in ext_host_api
+    u.mem_write(FW_ACTIVE_TRK, words(8))         # Track 9 (mt=0)
+    u.mem_write(g_view, b"\x00")
+    key_down_set.add(24 + 0)                     # hold TRIG 1
+    try:
+        assert key(54, 1) == 1, "hold TRIG + ADD NOTE/ARP must open Step-Chord"
+        assert u.mem_read(g_view, 1) == b"\x09"
+        assert key(54, 0x10) == 1, "KEY_ARP release must be swallowed"
+    finally:
+        key_down_set.discard(24 + 0)
+    # Note: pg_state["page"] == 1 from Section 5 -> hold TRIG 1 edits step 16 (page 2, step 1)!
+    step_off = 16 * 4
+    key(24 + 0, 1); key(24 + 0, 0x10)
+    key(24 + 4, 1); key(24 + 4, 0x10)
+    key(24 + 7, 1); key(24 + 7, 0x10)
+    assert list(u.mem_read(CHORD_BUF + step_off, 4)) == [49, 53, 56, 0], f"bad triad: {list(u.mem_read(CHORD_BUF + step_off, 4))}"
+    frames.clear(); fills.clear(); texts.clear()
+    call("ext_ui_draw", BMP, CTRL)
+    assert any("C3" in s for _, _, s, _, _ in texts) and any("3/4" in s for _, _, s, _, _ in texts), texts
+    # Toggle E3 off, then NO restores original empty chord -> verify undo
+    key(24 + 4, 1); key(24 + 4, 0x10)
+    assert list(u.mem_read(CHORD_BUF + step_off, 4)) == [49, 56, 0, 0]
+    key(13, 1)  # NO restores pre-edit empty chord & closes
+    assert u.mem_read(g_view, 1) == b"\x00"
+    assert list(u.mem_read(CHORD_BUF + step_off, 4)) == [0, 0, 0, 0]
+    print("PASS: Wave 11 Step-Chord editor (page-aware entry, triad sort, draw, toggle, NO undo)")
+
     print("ALL BOX TEXT, ENCODER, FX VIEW PIXEL AUDIT & LED CLAIM TESTS PASSED!")
 
 

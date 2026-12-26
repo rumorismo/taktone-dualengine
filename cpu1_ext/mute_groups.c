@@ -622,11 +622,22 @@ void ext_kb_update_leds(void *kb, uint32_t a1, uint32_t a2)
     FW_KB_UPDATE_LEDS_STOCK(kb, a1, a2);
 }
 
+static void *g_last_pg_obj;
+
+int32_t mg_last_pg_page(void)
+{
+    int32_t p;
+    if (!g_last_pg_obj) return 0;
+    p = FW_PG_PAGE(g_last_pg_obj);
+    return (p >= 0 && p < 4) ? p : 0;
+}
+
 /* PatternGridView::updateLEDs (0x40183f5c -> stock 0x40035734): MASHUP purple, else
- * bright green on trigs / dim green on empty steps while selected track is an armed KEYSCALE MT. */
+ * bright yellow on trigs while selected track is an armed KEYSCALE MT. */
 void ext_pg_update_leds(void *pg, uint32_t a1, uint32_t a2)
 {
     void *mgr = FW_GET_LED_MGR();
+    if (pg) g_last_pg_obj = pg;
     if (mgr) {
         uint16_t held;
         int t;

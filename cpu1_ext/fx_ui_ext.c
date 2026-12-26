@@ -99,6 +99,7 @@ extern uint8_t g_plfo[8][2][8];
 extern int  mg_in_mute(void);
 extern uint16_t mg_get_mutes(void);
 extern void mg_toggle_mute(uint8_t trk);
+extern int32_t mg_last_pg_page(void);
 extern const char *poly_trk_tag3(uint8_t trk);
 extern void rack_leds_mashup(uint8_t on, uint16_t held); /* mute_groups.c purple trig-key renderer */
 
@@ -283,6 +284,8 @@ char g_trk_names[16][6];
 static uint8_t g_ren_trk, g_ren_pool, g_ren_swallow, g_ren_auto_seq;
 static uint8_t g_prev_trk = 0xFFu, g_flash_ttl, g_flash_trk;
 static uint16_t g_mix_trig_held;
+static uint8_t g_ch_mt, g_ch_step, g_ch_oct = 4u, g_ch_arp_swallow, g_ch_undo[4];
+static uint16_t g_ch_trig_held;
 
 static const char g_ren_words[16][5] = {
     "KICK","SNAR","CLAP","OHAT",
@@ -1763,6 +1766,77 @@ static void ren_gen_auto(uint8_t trk, char out[6])
     out[i] = 0;
 }
 
+static void ch_sort_compact(uint8_t c[4])
+{
+    uint8_t tmp[4] = {0,0,0,0};
+    int i, j, n = 0;
+    for (i = 0; i < 4; i++) if (c[i]) tmp[n++] = c[i];
+    for (i = 0; i < n; i++)
+        for (j = i + 1; j < n; j++)
+            if (tmp[j] < tmp[i]) { uint8_t t = tmp[i]; tmp[i] = tmp[j]; tmp[j] = t; }
+    for (i = 0; i < 4; i++) c[i] = tmp[i];
+}
+
+static void ch_toggle_note(uint8_t c[4], uint8_t note_p1)
+{
+    int i;
+    for (i = 0; i < 4; i++) {
+        if (c[i] == note_p1) { c[i] = 0u; ch_sort_compact(c); return; }
+    }
+    for (i = 0; i < 4; i++) {
+        if (!c[i]) { c[i] = note_p1; ch_sort_compact(c); return; }
+    }
+}
+
+static void __attribute__((noinline)) draw_view_chord(void *bmp)
+{
+    static const char *const nm[12] = { "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
+    static const int8_t wpos[12] = { 0,-1,1,-1,2,3,-1,4,-1,5,-1,6 };
+    static const int8_t bpos[12] = { -1,0,-1,1,-1,-1,3,-1,4,-1,5,-1 };
+    const uint8_t *c = g_host->step_chords ? g_host->step_chords[g_ch_mt][g_ch_step] : g_ch_undo;
+    int i, cnt = 0, base = (int)g_ch_oct * 12;
+    uint16_t act = 0u;
+    for (i = 0; i < 4; i++) {
+        if (c[i]) {
+            int n = (int)c[i] - 1;
+            cnt++;
+            if (n >= base && n < base + 12) act |= (uint16_t)(1u << (n - base));
+        }
+    }
+    fw_textf(bmp, fw_font5, 3, 57, 122, "T%d S%d CHORD O%d %d/4",
+             (int)g_ch_mt + 9, (int)g_ch_step + 1, (int)g_ch_oct - 1, cnt);
+    fw_fillrect(bmp, 0, 56, 127, 63, -1);
+
+    /* White keys */
+    for (i = 0; i < 12; i++) if (wpos[i] >= 0) {
+        int x0 = 8 + wpos[i] * 16;
+        fw_framerect(bmp, x0, 22, x0 + 15, 51, 1);
+        if (act & (1u << i)) fw_fillrect(bmp, x0 + 2, 24, x0 + 13, 33, 1);
+    }
+    /* Black keys */
+    for (i = 0; i < 12; i++) if (bpos[i] >= 0) {
+        int x0 = 19 + bpos[i] * 16;
+        fw_fillrect(bmp, x0, 35, x0 + 9, 51, 0);
+        fw_framerect(bmp, x0, 35, x0 + 9, 51, 1);
+        if (act & (1u << i)) fw_fillrect(bmp, x0 + 2, 37, x0 + 7, 49, 1);
+    }
+    /* 4 chord slots */
+    for (i = 0; i < 4; i++) {
+        int x0 = 4 + i * 31;
+        char nb[6];
+        if (c[i]) {
+            int n = (int)c[i] - 1, o = 0;
+            const char *s = nm[n % 12];
+            while (s[o]) { nb[o] = s[o]; o++; }
+            nb[o++] = (char)('0' + (n / 12) - 1);
+            nb[o] = 0;
+        } else { nb[0] = '-'; nb[1] = '-'; nb[2] = 0; }
+        fw_framerect(bmp, x0, 9, x0 + 28, 18, 1);
+        ui_text_fit_center(bmp, x0 + 1, x0 + 27, 11, nb);
+    }
+    ui_text_fit_center(bmp, 0, 127, 1, "1-12:KEY 13/14:OCT 15:CLR");
+}
+
 static void __attribute__((noinline)) draw_view_rename(void *bmp)
 {
     int i, r, c;
@@ -1873,6 +1947,10 @@ int32_t ext_ui_key(void *brain, void *event)
             if (!down) g_mix_trig_held &= (uint16_t)~bit;
             return 1;
         }
+        if (g_ch_trig_held & bit) {
+            if (!down) g_ch_trig_held &= (uint16_t)~bit;
+            return 1;
+        }
         if (g_mash_held & bit) {
             if (!down) {
                 g_mash_held &= (uint16_t)~bit;
@@ -1939,7 +2017,29 @@ int32_t ext_ui_key(void *brain, void *event)
 
     if (kid == KEY_ARP) {
         if (flags & KF_REPEAT) return 1;
+        if (!down && g_ch_arp_swallow) { g_ch_arp_swallow = 0u; return 1; }
         if (down) {
+            if (g_view == 9u) { g_view = 0u; g_ch_arp_swallow = 1u; g_ui_dirty = 1u; return 1; }
+            if (g_view == 0u && !g_kb_open && !mg_in_mute() && g_host->step_chords) {
+                int32_t at = (*(volatile int32_t *)0x4197c6b4u);
+                if (at >= 8 && at < 16) {
+                    int t;
+                    for (t = 0; t < 16; t++) {
+                        if (FW_IS_KEY_DOWN(KEY_TRIG1 + t)) {
+                            uint8_t *c;
+                            int i;
+                            g_ch_mt = (uint8_t)(at - 8);
+                            g_ch_step = (uint8_t)(mg_last_pg_page() * 16 + t);
+                            c = g_host->step_chords[g_ch_mt][g_ch_step];
+                            for (i = 0; i < 4; i++) g_ch_undo[i] = c[i];
+                            g_ch_arp_swallow = 1u;
+                            g_view = 9u;
+                            g_ui_dirty = 1u;
+                            return 1;
+                        }
+                    }
+                }
+            }
             if (g_view >= 1u && g_view <= 3u) {
                 uint8_t s = g_sel_slot & 3u;
                 if (func) swap_slot_order(h, s, 1);
@@ -2017,6 +2117,36 @@ int32_t ext_ui_key(void *brain, void *event)
     if ((kid >= KEY_TRK && kid <= KEY_TEMPO) || (kid >= KEY_PAGE && kid <= KEY_LFO)) {
         g_view = 0u; g_ui_dirty = 1u; update_leds();
         return 0; /* auto-close & pass through to Digitakt */
+    }
+    if (g_view == 9u) {
+        uint8_t *c = g_host->step_chords ? g_host->step_chords[g_ch_mt][g_ch_step] : 0;
+        int i;
+        if (kid == KEY_NO) {
+            if (c) for (i = 0; i < 4; i++) c[i] = g_ch_undo[i];
+            g_view = 0u; g_ui_dirty = 1u; return 1;
+        }
+        if (kid == KEY_YES) { g_view = 0u; g_ui_dirty = 1u; return 1; }
+        if (kid == KEY_LEFT || kid == KEY_RIGHT) {
+            g_ch_step = (uint8_t)((g_ch_step + (kid == KEY_LEFT ? 63u : 1u)) & 63u);
+            if (g_host->step_chords) {
+                c = g_host->step_chords[g_ch_mt][g_ch_step];
+                for (i = 0; i < 4; i++) g_ch_undo[i] = c[i];
+            }
+            g_ui_dirty = 1u; return 1;
+        }
+        if (kid >= KEY_TRIG1 && kid < KEY_TRIG1 + 16 && !(flags & KF_REPEAT)) {
+            int ti = kid - KEY_TRIG1;
+            g_ch_trig_held |= (uint16_t)(1u << ti);
+            if (ti < 12 && c) {
+                int note = (int)g_ch_oct * 12 + ti;
+                if (note >= 0 && note < 128) ch_toggle_note(c, (uint8_t)(note + 1));
+            } else if (ti == 12 && g_ch_oct > 1u) g_ch_oct--;
+            else if (ti == 13 && g_ch_oct < 8u)   g_ch_oct++;
+            else if (ti == 14 && c)               { for (i = 0; i < 4; i++) c[i] = 0u; }
+            else if (ti == 15)                    g_view = 0u;
+            g_ui_dirty = 1u; return 1;
+        }
+        return 1;
     }
     if (g_view == 8u) {
         if (kid == KEY_NO) { g_view = 0u; g_ui_dirty = 1u; return 1; }
@@ -2177,6 +2307,18 @@ int32_t ext_ui_enc(void *brain, void *event)
     if (d == 0) return 1;
     if (is_pushed) g_fx_push_turned |= (uint8_t)(1u << (knob - 1));
 
+    if (g_view == 9u && g_host->step_chords && knob >= 1 && knob <= 4) {
+        uint8_t *c = g_host->step_chords[g_ch_mt][g_ch_step];
+        int i = knob - 1;
+        d = ui_enc_step(&g_enc_st[i], raw, pushed, 4, 0);
+        if (d != 0) {
+            int nv = clampi((int)c[i] + d, 0, 128);
+            c[i] = (uint8_t)nv;
+            ch_sort_compact(c);
+            g_ui_dirty = 1u;
+        }
+        return 1;
+    }
     if (g_view == 5u) {
         void *proj = FW_GET_PROJECT();
         void *set  = proj ? FW_GET_SETTINGS(proj) : 0;
@@ -2247,6 +2389,7 @@ void ext_ui_draw(void *bmp, void *ctrl)
     else if (g_view == 5u) draw_view_mixer(bmp, 0);
     else if (g_view == 6u) draw_view_mixer(bmp, 1);
     else if (g_view == 8u) draw_view_rename(bmp);
+    else if (g_view == 9u) draw_view_chord(bmp);
     else if (g_view == 7u) {
         uint16_t keys = g_host->fx_hdr->mash_keys;
         int i;

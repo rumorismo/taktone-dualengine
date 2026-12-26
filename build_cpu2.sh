@@ -78,7 +78,7 @@ m68k-linux-gnu-gcc "${CFLAGS[@]}" -Os -DDH_BULK=0x40400000u -c cpu2/wrap_prism.c
 m68k-linux-gnu-gcc "${CFLAGS[@]}" -Os -DDC_BULK=0x40C00000u -c third_party/digiswarm/dsp.c -o build/third_party_digiswarm_dsp.o
 m68k-linux-gnu-gcc "${CFLAGS[@]}" -Os -DDC_BULK=0x40C00000u -c cpu2/wrap_swarm.c           -o build/cpu2_wrap_swarm.o             # [   -22]
 m68k-linux-gnu-gcc "${CFLAGS[@]}" -Os -DPD_BULK=0x42800000u -c third_party/digitide/dsp.c  -o build/third_party_digitide_dsp.o    # [ -4,158]
-m68k-linux-gnu-gcc "${CFLAGS[@]}" -DPD_BULK=0x42C00000u -c third_party/digitriad/dsp.c -o build/third_party_digitriad_dsp.o
+m68k-linux-gnu-gcc "${CFLAGS[@]}" -Os -DPD_BULK=0x42C00000u -c third_party/digitriad/dsp.c -o build/third_party_digitriad_dsp.o
 m68k-linux-gnu-gcc "${CFLAGS[@]}" -Os -DPD_BULK=0x42D00000u -c third_party/digireel/dsp.c  -o build/third_party_digireel_dsp.o    # [ -3,464]
 m68k-linux-gnu-gcc "${CFLAGS[@]}" -DPD_BULK=0x43000000u -c third_party/digihoard/dsp.c -o build/third_party_digihoard_dsp.o
 
