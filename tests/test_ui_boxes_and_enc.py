@@ -831,13 +831,13 @@ def main():
     assert led_claims == expect_purple(0), f"MASHUP must outrank KEYSCALE on KB: {led_claims}"
     u.mem_write(HDR + 0, bytes(1))
 
-    # PatternGridView: bright green ON trigs, dim green empty steps (page 1 -> steps 16..31):
+    # PatternGridView: bright green on active trigs ONLY (empty steps left clear for Grid Rec):
     pg_state["page"] = 1
     trig_steps.clear()
     trig_steps.update((16, 19))
     led_claims.clear()
     call("ext_pg_update_leds", pg_obj, 0, 0)
-    assert led_claims == [(FAKE_MGR, t, 2, 9 if t in (0, 3) else 11) for t in range(16)], \
+    assert led_claims == [(FAKE_MGR, t, 2, 9) for t in (0, 3)], \
         f"PG KEYSCALE trig highlight wrong: {led_claims}"
 
     # Unarmed keyscale or audio track => no green claims; cleared mashup => no purple claims:

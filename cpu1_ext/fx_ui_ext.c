@@ -68,6 +68,8 @@
 #define PAL_WHT_HI   20
 #define PAL_WHT_LO   22
 #define PAL_CYN_HI   25
+#define PAL_PRP_HI   26
+#define PAL_PRP_LO   29
 #define PAL_ARP_RED  38 /* DN143 0x26 pure red for physical LED 41 (ARP side indicator) */
 
 #define LED_ARP      18
@@ -443,11 +445,11 @@ static void update_leds(void)
         g_last_led41 = 0xFFu;
     }
 
-    /* LED 21 (SYN2): Dim White = FX bypassed · Bright White = open & bypassed · Dim Green = FX active · Bright Green = open & active · Blink Red = fault */
+    /* LED 21 (SYN2): Purple = FX bypassed (dim closed / bright open) · Green = FX active (dim closed / bright open) · Blink Red = fault */
     if (fault_ovl)        p21 = (g_tick_cnt & 4u) ? PAL_RED_HI : PAL_OFF;
-    else if (syn2_open)   p21 = fx_on ? PAL_GRN_HI : PAL_WHT_HI;
+    else if (syn2_open)   p21 = fx_on ? PAL_GRN_HI : PAL_PRP_HI;
     else if (fx_on)       p21 = PAL_GRN_LO;
-    else                  p21 = PAL_WHT_LO;
+    else                  p21 = PAL_PRP_LO;
 
     /* LED 18 (ADD NOTES / ARP button): Off = normal · Dim White = Chromatic KB ON · Bright White = ARP page open */
     if (g_view == 4u)     p18 = PAL_WHT_HI;
@@ -485,8 +487,8 @@ static void update_leds(void)
                 uint8_t sh = (uint8_t)((led & 3u) * 2u);
                 uint8_t sel = TAKTONE_SEL_STATE[grp];
                 uint8_t cur = (uint8_t)((sel >> sh) & 3u);
-                if (cur != 0u) {
-                    sel = (uint8_t)(sel & ~(3u << sh));
+                if (cur > 1u) {
+                    sel = (uint8_t)((sel & ~(3u << sh)) | (1u << sh));
                     TAKTONE_SEL_STATE[grp] = sel;
                     FW_SEL_EMIT(grp, sel);
                 }
@@ -1449,9 +1451,9 @@ void ext_ui_tick(void *ctrl)
     poly_ui_tick();
     arp_ui_tick();
     if (g_ui_dirty || (g_view != 0 &&
-        ((g_view == 1u || g_view == 4u) ? ((g_tick_cnt & 15u) == 0u) :
+        ((g_view == 1u || g_view == 4u) ? ((g_tick_cnt & 3u) == 0u) :
          (g_fx_last_knob_ttl &&
-          (g_tick_cnt & 15u) == 0u)))) {
+          (g_tick_cnt & 7u) == 0u)))) {
         g_ui_dirty = 0;
         *((unsigned char *)ctrl + 0x20) = 1;
     }

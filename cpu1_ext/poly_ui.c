@@ -1172,41 +1172,57 @@ void poly_ui_draw(void *bmp, void *ctrl)
     else          { trk_lbl[1] = '1'; trk_lbl[2] = (char)('0' + (trk - 9)); trk_lbl[3] = 0; }
     trk_vol = (int)p_u7(LIVE_MIDI_PARAMS(mt), SLOT_SEL1 + 7);
 
-    /* 4-tab Engine Picker modal (FUNC + SYN1 on MIDI track): MIDI | SYNT | MNM | PERC */
+    /* 4-tab Engine Picker modal (FUNC + SYN1 on MIDI track): open borderless 3-column layout
+     * matching stock Digitakt OS 1.54 (framed [TAG/track#] + LEV bar, zero vertical dividers!). */
     if (g_picker_open) {
         uint8_t tn = g_ptab[g_picker_tab].n;
         uint8_t current = track_poly_engine(mt);
-        int i, start = (int)g_picker_row - 2;
+        int i, start = (int)g_picker_row - 2, ty;
         if (start < 0) start = 0;
         if (start > (int)tn - 6) start = (int)tn - 6;
         if (start < 0) start = 0;
         fw_fillrect(bmp, 0, 0, 127, 63, 0);
-        fw_framerect(bmp, 0, 4, 20, 55, 1);
-        fw_textf(bmp, fw_font5, 2, 48, 16, "%s", trk_lbl);
-        fw_fillrect(bmp, 3, 10, 17, 13, 1);
-        fw_fillrect(bmp, 3, 10, 3 + (trk_vol * 14) / 127, 13, -1);
-        fw_fillrect(bmp, 21, 4, 21, 55, 1);
-        fw_framerect(bmp, 22, 4, 57, 55, 1);
-        if (eng_icon(current)) fw_blit(bmp, eng_icon(current), 31, 30, 0);
-        fw_textf(bmp, fw_font5, 24, 18, 32, "< %s >", g_ptab_names[g_picker_tab]);
+        /* Top inverted header bar */
+        fw_fillrect(bmp, 0, 56, 127, 63, 0);
+        fw_textf(bmp, fw_font5, 2, 57, 124, "FUNC+SYN1   YES:LOAD NO:BACK");
+        fw_fillrect(bmp, 0, 56, 127, 63, -1);
+        /* Left column: framed [TAG / big track#] + ticked vertical LEV bar (no divider line!) */
+        ui_stock_sidebar_ex(bmp, trk_lbl, g_ptab_names[g_picker_tab], 1, 1, -1, 0, 0);
+        fw_fillrect(bmp, 0, 56, 21, 63, 0);
+        fw_textf(bmp, fw_font5, 2, 57, 19, "%s", trk_lbl);
+        fw_fillrect(bmp, 0, 56, 21, 63, -1);
+        fw_fillrect(bmp, 21, 0, 21, 55, 0); /* erase sidebar divider line */
+        fw_framerect(bmp, 8, 9, 12, 22, 1);
+        {
+            int fh = (trk_vol * 11) / 127;
+            if (fh > 0) fw_fillrect(bmp, 9, 10, 11, 10 + fh, 1);
+        }
+        for (ty = 9; ty <= 22; ty += 3) {
+            fw_fillrect(bmp, 5, ty, 6, ty, 1);
+            fw_fillrect(bmp, 14, ty, 15, ty, 1);
+        }
+        ui_text_fit_center(bmp, 1, 19, 2, "LEV");
+        /* Center column: open engine icon + < TAB > + 4 tab dots (no box frame!) */
+        if (eng_icon(current)) fw_blit(bmp, eng_icon(current), 34, 30, 0);
+        ui_text_fit_center(bmp, 22, 57, 16, g_ptab_names[g_picker_tab]);
+        fw_textf(bmp, fw_font5, 23, 16, 6, "<");
+        fw_textf(bmp, fw_font5, 53, 16, 6, ">");
         for (i = 0; i < 4; i++) {
             int x = 28 + i * 7;
-            fw_fillrect(bmp, x, 8, x + 3, 8, i == (int)g_picker_tab ? 1 : 0);
-            if (i == (int)g_picker_tab) fw_fillrect(bmp, x, 8, x + 3, 8, -1);
+            if (i == (int)g_picker_tab) fw_fillrect(bmp, x, 7, x + 3, 10, 1);
+            else                        fw_fillrect(bmp, x + 1, 8, x + 2, 9, 1);
         }
-        fw_framerect(bmp, 58, 4, 127, 55, 1);
+        /* Right column: open 6-row icon + label list (no outer box, no vertical dividers!) */
         for (i = 0; i < 6 && (start + i) < (int)tn; i++) {
             uint8_t row = (uint8_t)(start + i);
             uint8_t idx = g_ptab[g_picker_tab].e[row];
-            int y = 48 - i * 8;
+            int y = 46 - i * 8;
             const void *ic = eng_icon(idx);
             if (idx == current) fw_fillrect(bmp, 59, y, 126, y + 7, -1);
             if (ic) fw_blit(bmp, ic, 60, y + 1, 0);
             fw_textf(bmp, fw_font5, 73, y + 1, 50, "%s", g_eng_names[idx]);
             if (row == g_picker_row) fw_framerect(bmp, 59, y, 126, y + 7, 1);
         }
-        fw_fillrect(bmp, 0, 56, 127, 63, 0);
-        fw_textf(bmp, fw_font5, 2, 58, 124, "FUNC+SYN1  YES:LOAD  NO:BACK");
         return;
     }
 

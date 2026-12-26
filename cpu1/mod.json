@@ -18,6 +18,7 @@
   "sources": [
     "boot_ext.s",
     "driver.s",
+    "native_cp.S",
     "midi_router.s",
     "midi_router.c",
     "audio.c",
@@ -84,6 +85,42 @@
       "stock": "73b9421b6620",
       "op": "jsr",
       "target": "router_out_note"
+    },
+    {
+      "addr": "0x4003bddc",
+      "stock": "4eb94000eb1c",
+      "op": "jsr",
+      "target": "rack_midi_cp_copy"
+    },
+    {
+      "addr": "0x4003bfb2",
+      "stock": "4eb94000e930",
+      "op": "jsr",
+      "target": "rack_midi_cp_clear"
+    },
+    {
+      "addr": "0x4003c176",
+      "stock": "4eb94000ebd2",
+      "op": "jsr",
+      "target": "rack_midi_cp_paste"
+    },
+    {
+      "addr": "0x4003bf94",
+      "stock": "4eb94000ea24",
+      "op": "jsr",
+      "target": "rack_midi_cp_undo_clear"
+    },
+    {
+      "addr": "0x4003c158",
+      "stock": "4eb94000ea24",
+      "op": "jsr",
+      "target": "rack_midi_cp_undo_paste"
+    },
+    {
+      "addr": "0x400bec96",
+      "stock": "2f0b2f0a246f000c",
+      "op": "jmp",
+      "target": "rack_midi_cp_setter"
     }
   ],
   "machines": [

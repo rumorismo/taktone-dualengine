@@ -621,9 +621,10 @@ void ext_pg_update_leds(void *pg, uint32_t a1, uint32_t a2)
                 if (page < 0 || page > 15) page = 0;
                 if (ps) {
                     void *to = FW_TRACK_OBJ(ps, trk);
-                    for (t = 0; t < 16; t++)
-                        FW_LED_SET(mgr, FW_TRIG_TO_LED(t), 2,
-                                   FW_STEP_HAS_TRIG(to, (page << 4) + t) ? PAL_GRN_HI : PAL_GRN_LO);
+                    for (t = 0; t < 16; t++) {
+                        if (FW_STEP_HAS_TRIG(to, (page << 4) + t))
+                            FW_LED_SET(mgr, FW_TRIG_TO_LED(t), 2, PAL_GRN_HI);
+                    }
                 }
             }
         }
